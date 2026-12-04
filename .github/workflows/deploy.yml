@@ -1,0 +1,46 @@
+name: Deploy
+
+# Deploys Firestore rules and indexes, Storage rules, Cloud Functions and the
+# admin web app to Firebase on every push to main, or by hand from the Actions tab.
+#
+# Needs, in GitHub > Settings > Secrets and variables > Actions:
+#   secret   GCP_SA_KEY            JSON key of the deploy service account (scripts/setup-gcp.sh)
+#   variable FIREBASE_PROJECT_ID   your Firebase project id
+#   variables VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN,
+#             VITE_FIREBASE_STORAGE_BUCKET, VITE_FIREBASE_APP_ID  (web app config, not secret)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter '!mobile'
+      - run: pnpm test
+      - name: Build
+        run: pnpm build
+        env:
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          VITE_USE_EMULATORS: "false"
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - name: Deploy to Firebase
+        run: npx --yes firebase-tools@15.38.1 deploy --project "${{ vars.FIREBASE_PROJECT_ID }}" --only firestore,storage,functions,hosting --force --non-interactive
