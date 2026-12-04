@@ -55,29 +55,44 @@ pnpm --dir apps/admin dev                       # admin web at http://localhost:
 pnpm --dir apps/mobile start                    # mobile app in Expo Go
 ```
 
-## Set up Firebase (one time)
+## Deploy (one-time setup, then automatic)
 
-1. Create a project at https://console.firebase.google.com and upgrade it to
-   the Blaze (pay as you go) plan; Cloud Functions need it. Add a budget alert
-   (for example $10/month) in Google Cloud Billing.
-2. Put the project id in `.firebaserc`.
-3. Enable Authentication (Phone for players, Email/Password for admins),
-   Firestore (region `northamerica-northeast1`, Montréal) and Storage.
-4. Register a Web app and copy its config into `apps/admin/.env.local`;
-   register iOS and Android apps for the mobile app later.
-5. Set the Zeffy webhook secret, then deploy:
+Every push to `main` deploys the database rules, Cloud Functions and the
+admin web app through GitHub Actions (`.github/workflows/deploy.yml`).
 
-   ```bash
-   firebase functions:secrets:set ZEFFY_WEBHOOK_TOKEN   # any long random string
-   firebase deploy
-   ```
-6. In Zeffy, set the webhook URL to
-   `https://northamerica-northeast1-<project-id>.cloudfunctions.net/zeffyWebhook?token=<the same secret>`
-   and add a required "Player reference" question to the pack and season
-   forms.
+1. **Create the Firebase project.** At https://console.firebase.google.com,
+   add a project, then upgrade it to the Blaze (pay as you go) plan, which Cloud
+   Functions need. In Google Cloud Billing, add a budget alert (for example $10
+   a month).
+2. **Turn on the services** in the Firebase console:
+   - Firestore Database: create it in **northamerica-northeast1 (Montréal)**,
+     production mode.
+   - Authentication: enable **Email/Password** (admins) and **Phone** (players).
+   - Storage: get started, same region.
+   - Project settings > Your apps: add a **Web app** and keep its config
+     values for step 4.
+3. **Run the setup script in Cloud Shell.** Open https://shell.cloud.google.com,
+   upload `scripts/setup-gcp.sh`, and run
+   `bash setup-gcp.sh YOUR_PROJECT_ID`. It enables the APIs, creates a
+   deploy-only service account and the Zeffy webhook secret, and writes a key
+   file.
+4. **Add the GitHub settings** (repo > Settings > Secrets and variables > Actions):
+   - Secret `GCP_SA_KEY`: the whole key file from step 3 (then delete the file).
+   - Variables: `FIREBASE_PROJECT_ID`, `VITE_FIREBASE_API_KEY`,
+     `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_STORAGE_BUCKET`,
+     `VITE_FIREBASE_APP_ID` (from the web app config; these are not secret).
+5. **Deploy:** merge to `main`, or run the Deploy workflow from the Actions tab.
+   The admin web app is then live at `https://YOUR_PROJECT_ID.web.app`.
+6. **Seed the pilot org:** run the "Seed pilot organization" workflow from the
+   Actions tab with the org name and the admin's email. Its log prints a link
+   to set the admin password. It also creates the 5 ($70) and 10 ($100) packs.
+7. **Connect Zeffy:** set the webhook URL in Zeffy to
+   `https://northamerica-northeast1-YOUR_PROJECT_ID.cloudfunctions.net/zeffyWebhook?token=TOKEN`,
+   where TOKEN comes from
+   `gcloud secrets versions access latest --secret=ZEFFY_WEBHOOK_TOKEN`.
+   Add a required "Player reference" question to the pack and season forms.
 
-Never commit API keys or the Zeffy secret. They live in Firebase secrets and
-local `.env.local` files, which git ignores.
+Never commit API keys, the service account key or the Zeffy token.
 
 ## Still to confirm
 

@@ -5,8 +5,17 @@ import type { Membership } from "@fsp/shared";
 import { auth, db } from "./firebase";
 import { Dashboard } from "./pages/Dashboard";
 import { Members } from "./pages/Members";
+import { Series } from "./pages/Series";
+import { Settings } from "./pages/Settings";
 
-type Page = "dashboard" | "members";
+type Page = "dashboard" | "series" | "members" | "settings";
+
+const PAGES: { key: Page; label: string }[] = [
+  { key: "dashboard", label: "Dashboard" },
+  { key: "series", label: "Sessions & seasons" },
+  { key: "members", label: "Members & credits" },
+  { key: "settings", label: "Settings" },
+];
 
 export function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
@@ -38,11 +47,17 @@ export function App() {
     <div className="layout">
       <nav>
         <strong>Sports Admin</strong>
-        <button className={page === "dashboard" ? "active" : ""} onClick={() => setPage("dashboard")}>Dashboard</button>
-        <button className={page === "members" ? "active" : ""} onClick={() => setPage("members")}>Members & credits</button>
+        {PAGES.map((p) => (
+          <button key={p.key} className={page === p.key ? "active" : ""} onClick={() => setPage(p.key)}>{p.label}</button>
+        ))}
         <button onClick={() => signOut(auth)}>Sign out</button>
       </nav>
-      <main>{page === "dashboard" ? <Dashboard orgId={orgId} /> : <Members orgId={orgId} />}</main>
+      <main>
+        {page === "dashboard" && <Dashboard orgId={orgId} />}
+        {page === "series" && <Series orgId={orgId} />}
+        {page === "members" && <Members orgId={orgId} />}
+        {page === "settings" && <Settings orgId={orgId} />}
+      </main>
     </div>
   );
 }
