@@ -3,9 +3,10 @@
   "private": true,
   "packageManager": "pnpm@10.28.0",
   "scripts": {
-    "build": "pnpm -r --filter=!mobile build",
-    "test": "pnpm -r --filter=!mobile test",
-    "typecheck": "pnpm -r --filter=!mobile typecheck"
+    "build": "pnpm -r --filter=!mobile --filter=!rules-tests build",
+    "test": "pnpm -r --filter=!mobile --filter=!rules-tests test",
+    "typecheck": "pnpm -r --filter=!mobile --filter=!rules-tests typecheck",
+    "test:rules": "pnpm --dir tests/rules test:rules"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

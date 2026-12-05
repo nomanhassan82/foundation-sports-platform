@@ -15,7 +15,38 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter '!mobile'
+      - run: pnpm install --frozen-lockfile --filter '!mobile' --filter '!rules-tests'
       - run: pnpm test
       - run: pnpm typecheck
       - run: pnpm build
+
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: pnpm install --frozen-lockfile --filter rules-tests
+      - name: Firestore security rules tests
+        working-directory: tests/rules
+        run: npx --yes firebase-tools@15.38.1 emulators:exec --only firestore --project demo-fsp "npx vitest run"
+
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter mobile...
+      - name: Typecheck mobile app
+        run: pnpm --dir apps/mobile typecheck

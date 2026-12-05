@@ -22,18 +22,41 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
     }
 
+    function validName(v) { return v is string && v.size() > 0 && v.size() <= 50; }
+
+    // The account holder's own profile.
     match /users/{userId} {
       allow read: if signedIn() && (uid() == userId || isPlatformAdmin());
-      allow create: if signedIn() && uid() == userId && !('isPlatformAdmin' in request.resource.data);
-      allow update: if signedIn() && uid() == userId && onlyChanges(['name', 'email', 'pushTokens']);
+      allow create: if signedIn() && uid() == userId
+        && !('isPlatformAdmin' in request.resource.data)
+        && validName(request.resource.data.firstName)
+        && validName(request.resource.data.lastName);
+      allow update: if signedIn() && uid() == userId
+        && onlyChanges(['firstName', 'lastName', 'name', 'email', 'phone', 'pushTokens']);
 
-      match /kids/{kidId} {
-        allow read, write: if signedIn() && uid() == userId;
+      // Spouse, children and other dependants, managed only by the account holder.
+      // A child who may be under 13 needs guardian consent recorded.
+      match /family/{memberId} {
+        function validMember(m) {
+          return m.accountHolderId == userId
+            && m.relation in ['spouse', 'child', 'other']
+            && validName(m.firstName)
+            && (!('birthYear' in m) || (m.birthYear is int && m.birthYear > 1900 && m.birthYear <= request.time.year()))
+            && (m.relation != 'child' || ('birthYear' in m
+                && (m.birthYear < request.time.year() - 13 || 'guardianConsentAt' in m)));
+        }
+        allow read, delete: if signedIn() && uid() == userId;
+        allow create, update: if signedIn() && uid() == userId && validMember(request.resource.data);
       }
     }
 
+    // Active orgs are a public directory (queries must filter status == 'active').
+    // Pending or suspended orgs are visible to their admins and platform admins.
+    // New orgs are created by the registerOrganization function.
     match /organizations/{orgId} {
-      allow read: if true; // org directory is public
+      allow read: if resource.data.status == 'active'
+        || (signedIn() && resource.data.createdBy == uid())
+        || isOrgAdmin(orgId) || isPlatformAdmin();
       allow create, delete: if isPlatformAdmin();
       allow update: if isPlatformAdmin()
         || (isOrgAdmin(orgId) && onlyChanges(['name', 'logoUrl', 'sports', 'city', 'cancelWindowHours', 'zeffyFormUrl']));
@@ -42,10 +65,14 @@ service cloud.firestore {
     match /memberships/{membershipId} {
       allow read: if signedIn() && (resource.data.userId == uid() || isOrgAdmin(resource.data.orgId) || isPlatformAdmin());
       // Players join an org themselves, always as a player.
+      // One membership per household covers the whole family.
       allow create: if signedIn()
         && membershipId == request.resource.data.orgId + '_' + uid()
         && request.resource.data.userId == uid()
-        && request.resource.data.role == 'player';
+        && request.resource.data.role == 'player'
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0 && request.resource.data.displayName.size() <= 100
+        && get(/databases/$(database)/documents/organizations/$(request.resource.data.orgId)).data.status == 'active';
       allow update: if isOrgAdmin(resource.data.orgId) || isPlatformAdmin();
       allow delete: if signedIn() && (resource.data.userId == uid() || isOrgAdmin(resource.data.orgId));
     }

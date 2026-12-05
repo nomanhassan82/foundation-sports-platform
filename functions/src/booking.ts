@@ -1,6 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
-import { canCancel, checkBooking, type Booking, type KidProfile, type Organization, type Session, type User } from "@fsp/shared";
+import { canCancel, checkBooking, type Booking, type FamilyMember, type Organization, type Session, type User } from "@fsp/shared";
 import { membershipId, requireUid } from "./auth";
 import { db, nowIso, REGION } from "./firebase";
 
@@ -13,9 +13,9 @@ const MESSAGES: Record<string, string> = {
 };
 
 /** Books one drop-in session with one credit. Capacity, balance and the ledger change in one transaction. */
-export const bookSession = onCall<{ sessionId: string; kidId?: string }>({ region: REGION }, async (req) => {
+export const bookSession = onCall<{ sessionId: string; memberId?: string }>({ region: REGION }, async (req) => {
   const uid = requireUid(req);
-  const { sessionId, kidId } = req.data ?? {};
+  const { sessionId, memberId } = req.data ?? {};
   if (typeof sessionId !== "string") throw new HttpsError("invalid-argument", "sessionId is required.");
 
   return db.runTransaction(async (tx) => {
@@ -29,16 +29,16 @@ export const bookSession = onCall<{ sessionId: string; kidId?: string }>({ regio
     if (!memberSnap.exists) throw new HttpsError("permission-denied", "Join this organization first.");
 
     let displayName: string;
-    if (kidId) {
-      const kidSnap = await tx.get(db.doc(`users/${uid}/kids/${kidId}`));
-      if (!kidSnap.exists) throw new HttpsError("not-found", "Kid profile not found.");
-      displayName = (kidSnap.data() as KidProfile).firstName;
+    if (memberId) {
+      const memberSnap = await tx.get(db.doc(`users/${uid}/family/${memberId}`));
+      if (!memberSnap.exists) throw new HttpsError("not-found", "Family member not found.");
+      displayName = (memberSnap.data() as FamilyMember).firstName;
     } else {
       const userSnap = await tx.get(db.doc(`users/${uid}`));
       displayName = (userSnap.data() as User | undefined)?.name ?? "Player";
     }
 
-    const bookingId = `${sessionId}_${kidId ?? uid}`;
+    const bookingId = `${sessionId}_${memberId ?? uid}`;
     const bookingRef = db.doc(`bookings/${bookingId}`);
     const existing = await tx.get(bookingRef);
     const alreadyBooked = existing.exists && (existing.data() as Booking).status === "confirmed";
@@ -57,7 +57,7 @@ export const bookSession = onCall<{ sessionId: string; kidId?: string }>({ regio
       orgId: session.orgId,
       sessionId,
       userId: uid,
-      ...(kidId ? { kidId } : {}),
+      ...(memberId ? { memberId } : {}),
       displayName,
       status: "confirmed",
       createdAt,
