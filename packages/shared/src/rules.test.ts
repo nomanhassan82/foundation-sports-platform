@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { balanceOf, canCancel, checkBooking, checkFamilyMember, encodePlayerReference, orgSlug, parsePlayerReference } from "./rules";
+import { balanceOf, canCancel, checkBooking, checkFamilyMember, encodePlayerReference, orgSlug, parsePlayerReference, refundsCredit, summarizeSessions } from "./rules";
 
 const now = new Date("2026-12-10T12:00:00Z");
 const session = { status: "scheduled" as const, startsAt: "2026-12-12T01:00:00Z", capacity: 2, bookedCount: 1 };
@@ -80,5 +80,29 @@ describe("orgSlug", () => {
   it("makes a URL-safe id", () => {
     expect(orgSlug("Calgary Racquet Club!")).toBe("calgary-racquet-club");
     expect(orgSlug("Équipe Côté")).toBe("equipe-cote");
+  });
+});
+
+describe("refundsCredit", () => {
+  it("refunds credit bookings only", () => {
+    expect(refundsCredit({})).toBe(true);
+    expect(refundsCredit({ creditUsed: true })).toBe(true);
+    expect(refundsCredit({ creditUsed: false })).toBe(false);
+    expect(refundsCredit({ viaSeasonEnrolment: "e1" })).toBe(false);
+  });
+});
+
+describe("summarizeSessions", () => {
+  it("ignores cancelled sessions in the fill rate", () => {
+    expect(
+      summarizeSessions([
+        { status: "scheduled", bookedCount: 6, capacity: 8 },
+        { status: "completed", bookedCount: 2, capacity: 8 },
+        { status: "cancelled", bookedCount: 0, capacity: 8 },
+      ]),
+    ).toEqual({ sessions: 2, cancelled: 1, booked: 8, capacity: 16, fillRate: 0.5 });
+  });
+  it("handles no sessions", () => {
+    expect(summarizeSessions([]).fillRate).toBe(0);
   });
 });
