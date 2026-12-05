@@ -1,29 +1,58 @@
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
-import { Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import { AuthProvider, useAuth } from "./src/auth/AuthProvider";
+import { OrganizationsScreen } from "./src/screens/OrganizationsScreen";
 import { PlaceholderScreen } from "./src/screens/PlaceholderScreen";
+import { ProfileScreen } from "./src/screens/ProfileScreen";
+import { ProfileSetupScreen } from "./src/screens/ProfileSetupScreen";
+import { SignInScreen } from "./src/screens/SignInScreen";
 
-// The five tabs from the business case. Each screen is a placeholder that the
-// next pull requests replace, in the wireframe order: Home, Organizations,
-// Sessions (list, detail, booking), Wallet, Profile.
+// The five tabs from the business case. Home, Sessions and Wallet are
+// placeholders that the next pull requests replace.
 const TABS = [
-  { key: "home", label: "Home", note: "Sponsor banner, upcoming sessions, Book session and Join organization." },
-  { key: "orgs", label: "Organizations", note: "Search and filter organizations, view a profile and join." },
-  { key: "sessions", label: "Sessions", note: "Drop-in sessions and kids training seasons; book and cancel." },
-  { key: "wallet", label: "Wallet", note: "Credits per organization, buy a 5 or 10 pack on Zeffy, history." },
-  { key: "profile", label: "Profile", note: "Personal info, organizations, kid profiles, notifications." },
+  { key: "home", label: "Home" },
+  { key: "orgs", label: "Organizations" },
+  { key: "sessions", label: "Sessions" },
+  { key: "wallet", label: "Wallet" },
+  { key: "profile", label: "Profile" },
 ] as const;
 
 type TabKey = (typeof TABS)[number]["key"];
 
 export default function App() {
-  const [tab, setTab] = useState<TabKey>("home");
-  const current = TABS.find((t) => t.key === tab)!;
+  return (
+    <AuthProvider>
+      <Root />
+      <StatusBar style="auto" />
+    </AuthProvider>
+  );
+}
 
+function Root() {
+  const { authUser, profile } = useAuth();
+  if (authUser === undefined || (authUser && profile === undefined)) {
+    return (
+      <View style={[styles.container, { justifyContent: "center" }]}>
+        <ActivityIndicator />
+      </View>
+    );
+  }
+  if (!authUser) return <SignInScreen />;
+  if (!profile) return <ProfileSetupScreen />;
+  return <Tabs />;
+}
+
+function Tabs() {
+  const [tab, setTab] = useState<TabKey>("home");
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.content}>
-        <PlaceholderScreen title={current.label} note={current.note} />
+        {tab === "home" && <PlaceholderScreen title="Home" note="Sponsor banner, upcoming sessions, Book session and Join organization." />}
+        {tab === "orgs" && <OrganizationsScreen />}
+        {tab === "sessions" && <PlaceholderScreen title="Sessions" note="Drop-in sessions and kids training seasons; book for yourself or a family member." />}
+        {tab === "wallet" && <PlaceholderScreen title="Wallet" note="Credits per organization, buy a 5 or 10 pack on Zeffy, history." />}
+        {tab === "profile" && <ProfileScreen />}
       </View>
       <View style={styles.tabBar}>
         {TABS.map((t) => (
@@ -32,7 +61,6 @@ export default function App() {
           </Pressable>
         ))}
       </View>
-      <StatusBar style="auto" />
     </SafeAreaView>
   );
 }

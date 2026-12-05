@@ -34,8 +34,9 @@ const createIfMissing = async (path, data) => {
 
 await createIfMissing(`users/${user.uid}`, {
   id: user.uid,
-  phone: "",
-  name: ADMIN_EMAIL.split("@")[0],
+  firstName: ADMIN_EMAIL.split("@")[0],
+  lastName: "Admin",
+  name: `${ADMIN_EMAIL.split("@")[0]} Admin`,
   email: ADMIN_EMAIL,
   ...(PLATFORM_ADMIN === "true" ? { isPlatformAdmin: true } : {}),
   createdAt: now,
@@ -47,12 +48,15 @@ await createIfMissing(`organizations/${slug}`, {
   city: "Calgary",
   cancelWindowHours: 24,
   status: "active",
+  createdBy: user.uid,
   createdAt: now,
+  approvedAt: now,
 });
 await createIfMissing(`memberships/${slug}_${user.uid}`, {
   id: `${slug}_${user.uid}`,
   orgId: slug,
   userId: user.uid,
+  displayName: ADMIN_EMAIL,
   role: "admin",
   joinedAt: now,
 });

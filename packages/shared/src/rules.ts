@@ -44,7 +44,7 @@ export function canCancel(startsAt: string, now: Date, windowHours = DEFAULT_CAN
 
 /**
  * The Zeffy form carries a player reference so a payment can be matched to
- * the right player and purchase. Format: "<userId>:<orgId>:<kind>:<itemId>[:<kidId>]"
+ * the right player and purchase. Format: "<userId>:<orgId>:<kind>:<itemId>[:<memberId>]"
  * where kind is "pack" (itemId = creditPackage id) or "season" (itemId = series id).
  */
 export interface PlayerReference {
@@ -52,14 +52,14 @@ export interface PlayerReference {
   orgId: string;
   kind: "pack" | "season";
   itemId: string;
-  kidId?: string;
+  memberId?: string;
 }
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 export function encodePlayerReference(ref: PlayerReference): string {
   const parts = [ref.userId, ref.orgId, ref.kind, ref.itemId];
-  if (ref.kidId) parts.push(ref.kidId);
+  if (ref.memberId) parts.push(ref.memberId);
   return parts.join(":");
 }
 
@@ -67,9 +67,52 @@ export function parsePlayerReference(raw: string | undefined | null): PlayerRefe
   if (!raw) return null;
   const parts = raw.trim().split(":");
   if (parts.length < 4 || parts.length > 5) return null;
-  const [userId, orgId, kind, itemId, kidId] = parts;
+  const [userId, orgId, kind, itemId, memberId] = parts;
   if (kind !== "pack" && kind !== "season") return null;
   if (![userId, orgId, itemId].every((p) => ID.test(p))) return null;
-  if (kidId !== undefined && !ID.test(kidId)) return null;
-  return { userId, orgId, kind, itemId, ...(kidId ? { kidId } : {}) };
+  if (memberId !== undefined && !ID.test(memberId)) return null;
+  return { userId, orgId, kind, itemId, ...(memberId ? { memberId } : {}) };
+}
+
+/** Age in years at the start of `year`'s birthday, from a birth year only. */
+export function ageInYear(birthYear: number, year: number): number {
+  return year - birthYear;
+}
+
+export type FamilyMemberCheck = { ok: true } | { ok: false; reason: string };
+
+/**
+ * Validates a family member before saving. Children need a birth year, and a
+ * child who may be under 13 needs the account holder's guardian consent.
+ */
+export function checkFamilyMember(
+  m: { relation: string; firstName: string; birthYear?: number; guardianConsentAt?: string },
+  now: Date,
+): FamilyMemberCheck {
+  if (!["spouse", "child", "other"].includes(m.relation)) return { ok: false, reason: "Choose spouse, child or other." };
+  if (!m.firstName.trim()) return { ok: false, reason: "First name is required." };
+  if (m.firstName.trim().length > 50) return { ok: false, reason: "First name is too long." };
+  const year = now.getUTCFullYear();
+  if (m.birthYear !== undefined && (!Number.isInteger(m.birthYear) || m.birthYear < year - 110 || m.birthYear > year)) {
+    return { ok: false, reason: "Enter a valid birth year." };
+  }
+  if (m.relation === "child") {
+    if (m.birthYear === undefined) return { ok: false, reason: "A child's birth year is required." };
+    // With only a birth year, someone turning 13 this year may still be 12.
+    if (ageInYear(m.birthYear, year) <= 13 && !m.guardianConsentAt) {
+      return { ok: false, reason: "Confirm you are the parent or guardian and consent for this child." };
+    }
+  }
+  return { ok: true };
+}
+
+/** URL-safe id for a new organization from its name. */
+export function orgSlug(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 40);
 }
