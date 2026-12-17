@@ -62,6 +62,9 @@ await createIfMissing(`memberships/${slug}_${user.uid}`, {
 });
 await createIfMissing(`creditPackages/${slug}-pack-5`, { id: `${slug}-pack-5`, orgId: slug, name: "5 sessions", credits: 5, priceCad: 70 });
 await createIfMissing(`creditPackages/${slug}-pack-10`, { id: `${slug}-pack-10`, orgId: slug, name: "10 sessions", credits: 10, priceCad: 100 });
+// The Zeffy account behind ZEFFY_API_KEY belongs to this org. Payments without a
+// valid player reference are listed for this org's admins to review.
+await createIfMissing("platformConfig/zeffy", { orgId: slug, updatedAt: now });
 
 // The admin sets their own password from this link (valid for a limited time).
 // It is printed to the workflow log, which only people with access to this private repo can read.

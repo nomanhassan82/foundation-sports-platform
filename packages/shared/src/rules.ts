@@ -45,12 +45,13 @@ export function canCancel(startsAt: string, now: Date, windowHours = DEFAULT_CAN
 /**
  * The Zeffy form carries a player reference so a payment can be matched to
  * the right player and purchase. Format: "<userId>:<orgId>:<kind>:<itemId>[:<memberId>]"
- * where kind is "pack" (itemId = creditPackage id) or "season" (itemId = series id).
+ * where kind is "pack" (itemId = creditPackage id), "season" (itemId = series id)
+ * or "donation" (itemId = any label, e.g. "general").
  */
 export interface PlayerReference {
   userId: string;
   orgId: string;
-  kind: "pack" | "season";
+  kind: "pack" | "season" | "donation";
   itemId: string;
   memberId?: string;
 }
@@ -68,7 +69,7 @@ export function parsePlayerReference(raw: string | undefined | null): PlayerRefe
   const parts = raw.trim().split(":");
   if (parts.length < 4 || parts.length > 5) return null;
   const [userId, orgId, kind, itemId, memberId] = parts;
-  if (kind !== "pack" && kind !== "season") return null;
+  if (kind !== "pack" && kind !== "season" && kind !== "donation") return null;
   if (![userId, orgId, itemId].every((p) => ID.test(p))) return null;
   if (memberId !== undefined && !ID.test(memberId)) return null;
   return { userId, orgId, kind, itemId, ...(memberId ? { memberId } : {}) };

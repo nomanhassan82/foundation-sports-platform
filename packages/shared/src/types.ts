@@ -9,7 +9,8 @@ export type SessionType = "dropin" | "training";
 export type SessionStatus = "scheduled" | "cancelled" | "completed";
 export type BookingStatus = "confirmed" | "cancelled";
 export type LedgerReason = "purchase" | "booking" | "refund" | "admin_adjust";
-export type PaymentKind = "credit_pack" | "season";
+/** "unknown" = no usable player reference; an org admin reviews it. */
+export type PaymentKind = "credit_pack" | "season" | "donation" | "unknown";
 
 /**
  * users/{userId} — the account holder. One account holder manages the whole
@@ -157,7 +158,7 @@ export interface SeasonEnrolment {
   createdAt: string;
 }
 
-/** payments/{zeffyPaymentId} — created only by the Zeffy webhook. */
+/** payments/zeffy_{zeffyPaymentId} — created only by Cloud Functions after reading the payment from Zeffy's API. */
 export interface Payment {
   id: string;
   orgId: string;
@@ -169,6 +170,12 @@ export interface Payment {
   amountCad: number;
   provider: "zeffy";
   providerPaymentId: string;
+  providerCampaignId?: string;
+  /** When the player paid, per Zeffy. */
+  paidAt?: string;
+  /** Zeffy shows a refund on this payment. Credits are not removed automatically. */
+  refundedInZeffy?: boolean;
+  refundedSeenAt?: string;
   /** needs_review = amount or item did not match; an org admin must resolve it. */
   status: "applied" | "needs_review" | "dismissed";
   reviewReason?: string;

@@ -1,30 +1,93 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { parseZeffyWebhook } from "../src/domain/zeffy";
+import { parseZeffyEvent, readZeffyList, readZeffyPayment, verifyZeffySignature } from "../src/domain/zeffy";
 
-describe("parseZeffyWebhook", () => {
+const SECRET = "whsec_test_only_not_real";
+const sign = (t: number, body: string, secret = SECRET) => createHmac("sha256", secret).update(`${t}.${body}`).digest("hex");
+
+describe("verifyZeffySignature", () => {
+  const body = JSON.stringify({ type: "payment.completed", data: { id: "pay_1" } });
+  const now = 1_800_000_000;
+
+  it("accepts a valid signature", () => {
+    expect(verifyZeffySignature(`t=${now},v1=${sign(now, body)}`, Buffer.from(body), SECRET, now)).toBe(true);
+  });
+
+  it("accepts any matching v1 (secret rotation)", () => {
+    expect(verifyZeffySignature(`t=${now},v1=${sign(now, body, "old")},v1=${sign(now, body)}`, body, SECRET, now)).toBe(true);
+  });
+
+  it("rejects a wrong secret, a changed body, an old timestamp and malformed headers", () => {
+    expect(verifyZeffySignature(`t=${now},v1=${sign(now, body, "other")}`, body, SECRET, now)).toBe(false);
+    expect(verifyZeffySignature(`t=${now},v1=${sign(now, body)}`, body + " ", SECRET, now)).toBe(false);
+    expect(verifyZeffySignature(`t=${now},v1=${sign(now, body)}`, body, SECRET, now + 301)).toBe(false);
+    expect(verifyZeffySignature(undefined, body, SECRET, now)).toBe(false);
+    expect(verifyZeffySignature(`v1=${sign(now, body)}`, body, SECRET, now)).toBe(false);
+    expect(verifyZeffySignature(`t=${now},v1=zz`, body, SECRET, now)).toBe(false);
+    expect(verifyZeffySignature(`t=${now},v1=${sign(now, body)}`, body, "", now)).toBe(false);
+  });
+});
+
+describe("parseZeffyEvent", () => {
+  it("finds the payment id in full and id-only events", () => {
+    expect(parseZeffyEvent({ type: "payment.completed", data: { id: "pay_1", amount: 7000 } })).toEqual({ type: "payment.completed", paymentId: "pay_1" });
+    expect(parseZeffyEvent({ type: "payment.updated", data: { object: { id: "pay_2" } } })).toEqual({ type: "payment.updated", paymentId: "pay_2" });
+    expect(parseZeffyEvent({ type: "payment.deleted", data: "pay_3" })).toEqual({ type: "payment.deleted", paymentId: "pay_3" });
+  });
+
+  it("ignores non-payment events and bodies without an id", () => {
+    expect(parseZeffyEvent({ type: "contact.created", data: { id: "c1" } })).toBeNull();
+    expect(parseZeffyEvent({ type: "payment.completed", data: {} })).toBeNull();
+    expect(parseZeffyEvent("nope")).toBeNull();
+  });
+});
+
+describe("readZeffyPayment", () => {
   const payment = {
     id: "pay_123",
     status: "succeeded",
-    amount: 70,
-    currency: "cad",
-    answers: [{ question: "Player reference", answer: "u1:o1:pack:p5" }],
+    amount: 7000,
+    currency: "CAD",
+    campaign_id: "camp_1",
+    created: 1_800_000_000,
+    line_items: [{ answers: [{ question: "Player reference", answer: "u1:o1:pack:p5" }] }],
   };
 
-  it("parses a completed payment with a player reference", () => {
-    expect(parseZeffyWebhook({ type: "payment.completed", data: payment })).toEqual({
-      ok: true,
-      payment: { providerPaymentId: "pay_123", amountCad: 70, reference: { userId: "u1", orgId: "o1", kind: "pack", itemId: "p5" } },
+  it("reads amount in cents, the campaign and the nested player reference", () => {
+    expect(readZeffyPayment(payment)).toEqual({
+      id: "pay_123",
+      status: "succeeded",
+      amountCad: 70,
+      currency: "cad",
+      campaignId: "camp_1",
+      createdAt: new Date(1_800_000_000 * 1000).toISOString(),
+      refunded: false,
+      reference: { userId: "u1", orgId: "o1", kind: "pack", itemId: "p5" },
     });
   });
 
-  it("reads amounts in cents", () => {
-    const r = parseZeffyWebhook({ type: "payment.completed", data: { ...payment, amount: undefined, amount_cents: 10000 } });
-    expect(r.ok && r.payment.amountCad).toBe(100);
+  it("reads family member and donation references", () => {
+    const season = readZeffyPayment({ ...payment, line_items: [], custom: "u1:o1:season:s1:m1" });
+    expect(season?.reference).toEqual({ userId: "u1", orgId: "o1", kind: "season", itemId: "s1", memberId: "m1" });
+    const donation = readZeffyPayment({ ...payment, line_items: [], note: "u1:o1:donation:general" });
+    expect(donation?.reference?.kind).toBe("donation");
   });
 
-  it("ignores other events, failed payments and payments without a reference", () => {
-    expect(parseZeffyWebhook({ type: "payment.refunded", data: payment })).toEqual({ ok: false, reason: "ignored_event" });
-    expect(parseZeffyWebhook({ type: "payment.completed", data: { ...payment, status: "failed" } })).toEqual({ ok: false, reason: "not_succeeded" });
-    expect(parseZeffyWebhook({ type: "payment.completed", data: { ...payment, answers: [] } })).toEqual({ ok: false, reason: "missing_reference" });
+  it("detects refunds and missing references", () => {
+    expect(readZeffyPayment({ ...payment, refunds: [{ amount: 7000 }] })?.refunded).toBe(true);
+    expect(readZeffyPayment({ ...payment, refund: null, refund_status: "none" })?.refunded).toBe(false);
+    expect(readZeffyPayment({ ...payment, line_items: [] })?.reference).toBeNull();
+  });
+
+  it("rejects payments with no id or amount", () => {
+    expect(readZeffyPayment({ ...payment, id: undefined })).toBeNull();
+    expect(readZeffyPayment({ ...payment, amount: undefined })).toBeNull();
+  });
+});
+
+describe("readZeffyList", () => {
+  it("returns items and the next cursor only when there are more", () => {
+    expect(readZeffyList({ data: [{ id: "a" }], has_more: true, next_cursor: "a" })).toEqual({ items: [{ id: "a" }], nextCursor: "a" });
+    expect(readZeffyList({ data: [], has_more: false, next_cursor: "x" })).toEqual({ items: [], nextCursor: null });
   });
 });
