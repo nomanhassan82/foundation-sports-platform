@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { balanceOf, canCancel, checkBooking, checkFamilyMember, encodePlayerReference, orgSlug, parsePlayerReference, refundsCredit, summarizeSessions } from "./rules";
+import { balanceOf, canCancel, checkBooking, checkFamilyMember, encodePlayerReference, openSeasons, orgSlug, parsePlayerReference, refundsCredit, summarizeSessions } from "./rules";
 
 const now = new Date("2026-12-10T12:00:00Z");
 const session = { status: "scheduled" as const, startsAt: "2026-12-12T01:00:00Z", capacity: 2, bookedCount: 1 };
@@ -104,5 +104,21 @@ describe("summarizeSessions", () => {
   });
   it("handles no sessions", () => {
     expect(summarizeSessions([]).fillRate).toBe(0);
+  });
+});
+
+describe("openSeasons", () => {
+  const base = { type: "training", seasonPriceCad: 150, startsOn: "2027-01-05", endsOn: "2027-03-30" };
+  it("keeps priced training seasons that haven't ended, soonest first", () => {
+    const list = [
+      { ...base, id: "later", startsOn: "2027-04-01", endsOn: "2027-06-30" },
+      { ...base, id: "soon" },
+      { ...base, id: "ended", endsOn: "2026-12-09" },
+      { ...base, id: "lastDay", startsOn: "2026-09-01", endsOn: "2026-12-10" },
+      { ...base, id: "dropin", type: "dropin" },
+      { ...base, id: "noPrice", seasonPriceCad: undefined },
+      { ...base, id: "noEnd", endsOn: undefined },
+    ];
+    expect(openSeasons(list, now).map((s) => s.id)).toEqual(["lastDay", "soon", "later"]);
   });
 });

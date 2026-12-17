@@ -66,6 +66,12 @@ access to the two secrets.
 On the credit pack, season and donation forms, add a required question named
 **Player reference** (short answer).
 
+The app opens the one Zeffy link saved in the admin **Settings**, so that form
+(a Zeffy Shop works well) needs an item for each credit pack and each kids
+training season, priced exactly as in the app. Zeffy can't pre-fill an answer
+from a link, so the Wallet tab shows the player's reference with a Copy button
+and the player pastes it into the Player reference question.
+
 ### 6. Test (staging)
 
 Zeffy has no sandbox, so a test is a real charge. Buy a 5-pack ($70) with the

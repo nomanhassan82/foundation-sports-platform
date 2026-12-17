@@ -4,11 +4,12 @@ import { ActivityIndicator, Pressable, SafeAreaView, StyleSheet, Text, View } fr
 import { AuthProvider, useAuth } from "./src/auth/AuthProvider";
 import { OrganizationsScreen } from "./src/screens/OrganizationsScreen";
 import { PlaceholderScreen } from "./src/screens/PlaceholderScreen";
+import { WalletScreen } from "./src/screens/WalletScreen";
 import { ProfileScreen } from "./src/screens/ProfileScreen";
 import { ProfileSetupScreen } from "./src/screens/ProfileSetupScreen";
 import { SignInScreen } from "./src/screens/SignInScreen";
 
-// The five tabs from the business case. Home, Sessions and Wallet are
+// The five tabs from the business case. Home and Sessions are
 // placeholders that the next pull requests replace.
 const TABS = [
   { key: "home", label: "Home" },
@@ -51,7 +52,7 @@ function Tabs() {
         {tab === "home" && <PlaceholderScreen title="Home" note="Sponsor banner, upcoming sessions, Book session and Join organization." />}
         {tab === "orgs" && <OrganizationsScreen />}
         {tab === "sessions" && <PlaceholderScreen title="Sessions" note="Drop-in sessions and kids training seasons; book for yourself or a family member." />}
-        {tab === "wallet" && <PlaceholderScreen title="Wallet" note="Credits per organization, buy a 5 or 10 pack on Zeffy, history." />}
+        {tab === "wallet" && <WalletScreen />}
         {tab === "profile" && <ProfileScreen />}
       </View>
       <View style={styles.tabBar}>
