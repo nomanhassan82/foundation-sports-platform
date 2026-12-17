@@ -17,7 +17,7 @@ How in-app payments are confirmed, and the one-time setup for each environment
    - donation: recorded, nothing else.
 4. Anything else (wrong amount, no reference, unknown player) shows in the
    admin web app under **Payments > Needs review**.
-5. Every 30 minutes `reconcileZeffyPayments` lists the last 3 days of
+5. Every 2 minutes `reconcileZeffyPayments` lists the last 2 days of
    succeeded payments from Zeffy and applies any the webhook missed. A refund
    made in Zeffy is flagged on the payment; credits are not taken back
    automatically.
