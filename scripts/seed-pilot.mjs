@@ -34,8 +34,9 @@ const createIfMissing = async (path, data) => {
 
 await createIfMissing(`users/${user.uid}`, {
   id: user.uid,
-  phone: "",
-  name: ADMIN_EMAIL.split("@")[0],
+  firstName: ADMIN_EMAIL.split("@")[0],
+  lastName: "Admin",
+  name: `${ADMIN_EMAIL.split("@")[0]} Admin`,
   email: ADMIN_EMAIL,
   ...(PLATFORM_ADMIN === "true" ? { isPlatformAdmin: true } : {}),
   createdAt: now,
@@ -47,17 +48,23 @@ await createIfMissing(`organizations/${slug}`, {
   city: "Calgary",
   cancelWindowHours: 24,
   status: "active",
+  createdBy: user.uid,
   createdAt: now,
+  approvedAt: now,
 });
 await createIfMissing(`memberships/${slug}_${user.uid}`, {
   id: `${slug}_${user.uid}`,
   orgId: slug,
   userId: user.uid,
+  displayName: ADMIN_EMAIL,
   role: "admin",
   joinedAt: now,
 });
 await createIfMissing(`creditPackages/${slug}-pack-5`, { id: `${slug}-pack-5`, orgId: slug, name: "5 sessions", credits: 5, priceCad: 70 });
 await createIfMissing(`creditPackages/${slug}-pack-10`, { id: `${slug}-pack-10`, orgId: slug, name: "10 sessions", credits: 10, priceCad: 100 });
+// The Zeffy account behind ZEFFY_API_KEY belongs to this org. Payments without a
+// valid player reference are listed for this org's admins to review.
+await createIfMissing("platformConfig/zeffy", { orgId: slug, updatedAt: now });
 
 // The admin sets their own password from this link (valid for a limited time).
 // It is printed to the workflow log, which only people with access to this private repo can read.

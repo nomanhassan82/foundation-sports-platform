@@ -6,7 +6,7 @@
 #   bash setup-gcp.sh YOUR_FIREBASE_PROJECT_ID
 #
 # It enables the needed APIs, creates a "github-deployer" service account with
-# only the roles a Firebase deploy needs, creates the Zeffy webhook secret, and
+# only the roles a Firebase deploy needs, and
 # writes the service account key to ./github-deployer-key.json.
 # Paste that file's contents into GitHub as the GCP_SA_KEY secret, then delete it.
 set -euo pipefail
@@ -35,10 +35,6 @@ for ROLE in roles/firebase.admin roles/cloudfunctions.admin roles/run.admin \
 done
 echo "Granted deploy roles to ${SA}"
 
-if ! gcloud secrets describe ZEFFY_WEBHOOK_TOKEN >/dev/null 2>&1; then
-  openssl rand -hex 24 | tr -d '\n' | gcloud secrets create ZEFFY_WEBHOOK_TOKEN --replication-policy=automatic --data-file=-
-  echo "Created the ZEFFY_WEBHOOK_TOKEN secret."
-fi
 
 gcloud iam service-accounts keys create github-deployer-key.json --iam-account="$SA"
 echo
@@ -47,5 +43,5 @@ echo "  1. Open github-deployer-key.json (cat github-deployer-key.json), copy AL
 echo "  2. GitHub repo > Settings > Secrets and variables > Actions > New repository secret"
 echo "     Name: GCP_SA_KEY   Value: the JSON you copied"
 echo "  3. Delete the file here: rm github-deployer-key.json"
-echo "  4. Your Zeffy webhook token (for the webhook URL) can be read with:"
-echo "     gcloud secrets versions access latest --secret=ZEFFY_WEBHOOK_TOKEN"
+echo "  4. Add the Zeffy secrets ZEFFY_API_KEY and ZEFFY_WEBHOOK_SECRET in Secret Manager"
+echo "     (see 'Connect Zeffy' in the README). Deploys fail until both exist."

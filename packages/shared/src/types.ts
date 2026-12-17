@@ -4,30 +4,46 @@
 
 export type Role = "player" | "admin" | "staff";
 export type OrgStatus = "pending" | "active" | "suspended";
+export type FamilyRelation = "spouse" | "child" | "other";
 export type SessionType = "dropin" | "training";
 export type SessionStatus = "scheduled" | "cancelled" | "completed";
 export type BookingStatus = "confirmed" | "cancelled";
 export type LedgerReason = "purchase" | "booking" | "refund" | "admin_adjust";
-export type PaymentKind = "credit_pack" | "season";
+/** "unknown" = no usable player reference; an org admin reviews it. */
+export type PaymentKind = "credit_pack" | "season" | "donation" | "unknown";
 
-/** users/{userId} */
+/**
+ * users/{userId} — the account holder. One account holder manages the whole
+ * family: they pay, hold the credits and book for any family member.
+ */
 export interface User {
   id: string;
-  phone: string;
+  firstName: string;
+  lastName: string;
+  /** "First Last", kept in sync for rosters and admin lists. */
   name: string;
   email?: string;
+  phone?: string;
   isPlatformAdmin?: boolean;
   pushTokens?: string[];
   createdAt: string;
 }
 
-/** users/{userId}/kids/{kidId} — minimal data only (first name, birth year). */
-export interface KidProfile {
+/**
+ * users/{userId}/family/{memberId} — a spouse, child or other dependant managed
+ * by the account holder. Children keep minimal data: first name and birth year.
+ */
+export interface FamilyMember {
   id: string;
-  guardianUserId: string;
+  accountHolderId: string;
+  relation: FamilyRelation;
   firstName: string;
-  birthYear: number;
-  guardianConsentAt: string;
+  lastName?: string;
+  /** Required for children; drives the under-13 consent rule. */
+  birthYear?: number;
+  /** When the account holder confirmed guardian consent (children under 13). */
+  guardianConsentAt?: string;
+  createdAt: string;
 }
 
 /** organizations/{orgId} */
@@ -40,14 +56,22 @@ export interface Organization {
   cancelWindowHours: number; // 24 by default
   zeffyFormUrl?: string;
   status: OrgStatus;
+  /** Account that registered the org; becomes its first admin. */
+  createdBy: string;
   createdAt: string;
+  approvedAt?: string;
 }
 
-/** memberships/{orgId}_{userId} */
+/**
+ * memberships/{orgId}_{userId} — one per household: the account holder's
+ * membership covers every family member.
+ */
 export interface Membership {
   id: string;
   orgId: string;
   userId: string;
+  /** Account holder's name, copied at join time for admin lists. */
+  displayName: string;
   role: Role;
   joinedAt: string;
 }
@@ -82,16 +106,20 @@ export interface Session {
   status: SessionStatus;
 }
 
-/** bookings/{sessionId}_{userId or kidId} */
+/** bookings/{sessionId}_{userId or memberId} */
 export interface Booking {
   id: string;
   orgId: string;
   sessionId: string;
-  userId: string; // the account holder (guardian for kids)
-  kidId?: string;
+  userId: string; // the account holder, who pays
+  memberId?: string; // family member attending, when not the account holder
   displayName: string; // shown on the read-only roster
   status: BookingStatus;
   viaSeasonEnrolment?: string; // enrolment id when booked by a season
+  /** false when an admin added the player without using a credit */
+  creditUsed?: boolean;
+  /** why it was cancelled, when not by the player */
+  cancelReason?: "session_cancelled" | "removed_by_admin";
   createdAt: string;
   cancelledAt?: string;
 }
@@ -125,12 +153,12 @@ export interface SeasonEnrolment {
   orgId: string;
   seriesId: string;
   userId: string;
-  kidId?: string;
+  memberId?: string;
   paymentId: string;
   createdAt: string;
 }
 
-/** payments/{zeffyPaymentId} — created only by the Zeffy webhook. */
+/** payments/zeffy_{zeffyPaymentId} — created only by Cloud Functions after reading the payment from Zeffy's API. */
 export interface Payment {
   id: string;
   orgId: string;
@@ -138,13 +166,22 @@ export interface Payment {
   kind: PaymentKind;
   packageId?: string;
   seriesId?: string;
-  kidId?: string;
+  memberId?: string;
   amountCad: number;
   provider: "zeffy";
   providerPaymentId: string;
+  providerCampaignId?: string;
+  /** When the player paid, per Zeffy. */
+  paidAt?: string;
+  /** Zeffy shows a refund on this payment. Credits are not removed automatically. */
+  refundedInZeffy?: boolean;
+  refundedSeenAt?: string;
   /** needs_review = amount or item did not match; an org admin must resolve it. */
-  status: "applied" | "needs_review";
+  status: "applied" | "needs_review" | "dismissed";
   reviewReason?: string;
+  resolvedBy?: string;
+  resolvedAt?: string;
+  resolutionNote?: string;
   createdAt: string;
 }
 
