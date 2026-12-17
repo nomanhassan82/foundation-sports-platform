@@ -115,6 +115,10 @@ export interface Booking {
   displayName: string; // shown on the read-only roster
   status: BookingStatus;
   viaSeasonEnrolment?: string; // enrolment id when booked by a season
+  /** false when an admin added the player without using a credit */
+  creditUsed?: boolean;
+  /** why it was cancelled, when not by the player */
+  cancelReason?: "session_cancelled" | "removed_by_admin";
   createdAt: string;
   cancelledAt?: string;
 }
@@ -166,8 +170,11 @@ export interface Payment {
   provider: "zeffy";
   providerPaymentId: string;
   /** needs_review = amount or item did not match; an org admin must resolve it. */
-  status: "applied" | "needs_review";
+  status: "applied" | "needs_review" | "dismissed";
   reviewReason?: string;
+  resolvedBy?: string;
+  resolvedAt?: string;
+  resolutionNote?: string;
   createdAt: string;
 }
 

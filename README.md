@@ -44,7 +44,7 @@ basketball, badminton and football kids training seasons).
 - **Cancelling** (`cancelBooking`) is allowed until the org's window (24h by
   default) and refunds the credit.
 - **Payments go through Zeffy.** The app opens the org's Zeffy form with a
-  player reference (`userId:orgId:pack|season:itemId[:kidId]`). Zeffy's
+  player reference (`userId:orgId:pack|season:itemId[:memberId]`). Zeffy's
   `payment.completed` webhook calls `zeffyWebhook`, which adds credits for a
   pack or enrols the player in every upcoming class of a training season.
   Amounts that don't match the price are saved as `needs_review` instead of
@@ -52,6 +52,28 @@ basketball, badminton and football kids training seasons).
 - **Every booking change sends a push** (`notifyBookingChange`).
 - **Sessions are generated nightly** from each session series, three weeks
   ahead (`generateSessions`), in Calgary time.
+
+## Admin web portal
+
+What an org admin can do today (`apps/admin`):
+
+- **Dashboard:** sessions this week, fill rate, pack sales this month,
+  active sponsors and payments waiting for review. Click an upcoming session
+  to open it.
+- **Session detail:** see the roster, add a member (with or without using a
+  credit), remove a booking (with or without a refund), change capacity, or
+  cancel the session. Cancelling refunds every credit booking and pushes a
+  notice to each player (`adminAddToSession`, `adminRemoveBooking`,
+  `onSessionCancelled`).
+- **Members:** credit balance per player, full ledger history, and manual
+  credit adjustments with a reason (`adjustCredits`).
+- **Payments:** every Zeffy payment, with a "needs review" filter. Apply the
+  right number of credits or dismiss with a note (`resolvePayment`).
+- **Sponsors:** add sponsors, upload a banner (Cloud Storage, under 2 MB),
+  and place it on home, org page, session card or confirmation slots with
+  dates and a kid-safe flag.
+- **Session series, Settings, and All organizations** (platform admins:
+  approve, suspend, reactivate).
 
 ## Run it locally
 

@@ -1,6 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
-import { canCancel, checkBooking, type Booking, type FamilyMember, type Organization, type Session, type User } from "@fsp/shared";
+import { canCancel, checkBooking, refundsCredit, type Booking, type FamilyMember, type Organization, type Session, type User } from "@fsp/shared";
 import { membershipId, requireUid } from "./auth";
 import { db, nowIso, REGION } from "./firebase";
 
@@ -62,7 +62,7 @@ export const bookSession = onCall<{ sessionId: string; memberId?: string }>({ re
       status: "confirmed",
       createdAt,
     };
-    tx.set(bookingRef, booking);
+    tx.set(bookingRef, { ...booking, creditUsed: true });
     tx.update(sessionRef, { bookedCount: FieldValue.increment(1) });
     tx.create(db.collection("creditLedger").doc(), {
       userId: uid,
@@ -100,7 +100,7 @@ export const cancelBooking = onCall<{ bookingId: string }>({ region: REGION }, a
     const at = nowIso();
     tx.update(bookingRef, { status: "cancelled", cancelledAt: at });
     tx.update(sessionRef, { bookedCount: FieldValue.increment(-1) });
-    if (!booking.viaSeasonEnrolment) {
+    if (refundsCredit(booking)) {
       tx.create(db.collection("creditLedger").doc(), {
         userId: uid,
         orgId: booking.orgId,

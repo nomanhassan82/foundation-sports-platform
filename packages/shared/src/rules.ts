@@ -116,3 +116,34 @@ export function orgSlug(name: string): string {
     .replace(/^-|-$/g, "")
     .slice(0, 40);
 }
+
+/**
+ * Does cancelling this booking give a credit back? Only bookings that used a
+ * credit; season enrolments are paid in Zeffy and refunded there by the org.
+ */
+export function refundsCredit(b: { viaSeasonEnrolment?: string; creditUsed?: boolean }): boolean {
+  return !b.viaSeasonEnrolment && b.creditUsed !== false;
+}
+
+export interface WeekSummary {
+  sessions: number;
+  cancelled: number;
+  booked: number;
+  capacity: number;
+  /** booked / capacity over sessions that were not cancelled, 0..1 */
+  fillRate: number;
+}
+
+/** Totals for the dashboard over the given sessions. */
+export function summarizeSessions(sessions: { status: string; bookedCount: number; capacity: number }[]): WeekSummary {
+  const live = sessions.filter((s) => s.status !== "cancelled");
+  const booked = live.reduce((n, s) => n + s.bookedCount, 0);
+  const capacity = live.reduce((n, s) => n + s.capacity, 0);
+  return {
+    sessions: live.length,
+    cancelled: sessions.length - live.length,
+    booked,
+    capacity,
+    fillRate: capacity === 0 ? 0 : booked / capacity,
+  };
+}

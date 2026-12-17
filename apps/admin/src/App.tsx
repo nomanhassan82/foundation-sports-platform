@@ -6,17 +6,21 @@ import { auth, db } from "./firebase";
 import { Dashboard } from "./pages/Dashboard";
 import { Members } from "./pages/Members";
 import { Organizations } from "./pages/Organizations";
+import { Payments } from "./pages/Payments";
 import { RegisterOrganization } from "./pages/RegisterOrganization";
 import { Series } from "./pages/Series";
 import { Settings } from "./pages/Settings";
 import { SignIn } from "./pages/SignIn";
+import { Sponsors } from "./pages/Sponsors";
 
-type Page = "dashboard" | "series" | "members" | "settings" | "organizations";
+type Page = "dashboard" | "series" | "members" | "payments" | "sponsors" | "settings" | "organizations";
 
 const ORG_PAGES: { key: Page; label: string }[] = [
   { key: "dashboard", label: "Dashboard" },
   { key: "series", label: "Sessions & seasons" },
   { key: "members", label: "Members & credits" },
+  { key: "payments", label: "Payments" },
+  { key: "sponsors", label: "Sponsors" },
   { key: "settings", label: "Settings" },
 ];
 
@@ -90,6 +94,8 @@ export function App() {
         {current === "dashboard" && orgId && <Dashboard orgId={orgId} />}
         {current === "series" && orgId && <Series orgId={orgId} />}
         {current === "members" && orgId && <Members orgId={orgId} />}
+        {current === "payments" && orgId && <Payments orgId={orgId} />}
+        {current === "sponsors" && orgId && <Sponsors orgId={orgId} />}
         {current === "settings" && orgId && <Settings orgId={orgId} />}
         {current === "organizations" && <Organizations />}
       </main>
