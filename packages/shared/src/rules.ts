@@ -148,3 +148,15 @@ export function summarizeSessions(sessions: { status: string; bookedCount: numbe
     fillRate: capacity === 0 ? 0 : booked / capacity,
   };
 }
+
+/**
+ * Kids training seasons a player can still pay for: training series with a
+ * season price and an end date that hasn't passed (dates in YYYY-MM-DD),
+ * soonest first.
+ */
+export function openSeasons<T extends { type: string; seasonPriceCad?: number; startsOn: string; endsOn?: string }>(series: T[], now: Date): T[] {
+  const today = now.toISOString().slice(0, 10);
+  return series
+    .filter((s) => s.type === "training" && typeof s.seasonPriceCad === "number" && s.seasonPriceCad > 0 && !!s.endsOn && s.endsOn >= today)
+    .sort((a, b) => a.startsOn.localeCompare(b.startsOn));
+}
