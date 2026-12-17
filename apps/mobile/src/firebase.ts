@@ -1,4 +1,8 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { initializeApp } from "firebase/app";
+// Imported from @firebase/auth (not firebase/auth) so TypeScript and Metro pick
+// the React Native build, which is the one that has getReactNativePersistence.
+import { getReactNativePersistence, initializeAuth } from "@firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import { getFunctions } from "firebase/functions";
 
@@ -12,5 +16,7 @@ const app = initializeApp({
   appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
 });
 
+// Keeps players signed in between app launches.
+export const auth = initializeAuth(app, { persistence: getReactNativePersistence(AsyncStorage) });
 export const db = getFirestore(app);
 export const functions = getFunctions(app, "northamerica-northeast1");

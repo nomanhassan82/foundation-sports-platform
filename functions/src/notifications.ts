@@ -21,7 +21,7 @@ export const notifyBookingChange = onDocumentWritten({ document: "bookings/{book
   const when = session
     ? new Date(session.startsAt).toLocaleString("en-CA", { timeZone: "America/Edmonton", dateStyle: "medium", timeStyle: "short" })
     : "";
-  const who = booking.kidId ? `${booking.displayName} is` : "You're";
+  const who = booking.memberId ? `${booking.displayName} is` : "You're";
   const title = after?.status === "confirmed" ? "Booking confirmed" : "Booking cancelled";
   const body = after?.status === "confirmed"
     ? `${who} booked for ${session?.title ?? "a session"} on ${when}.`

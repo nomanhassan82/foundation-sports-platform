@@ -19,6 +19,19 @@ basketball, badminton and football kids training seasons).
 
 ## How the core rules work
 
+- **Families.** One account holder per household. They add their spouse,
+  kids or other dependants under Profile > Family (`users/{uid}/family`), pay
+  for everyone from one wallet, and book any family member into a session or
+  season. Children keep only a first name and birth year, and a child who may
+  be under 13 needs the account holder's guardian consent.
+- **One membership per household.** Joining an organization covers the whole
+  family.
+- **Organizations.** Anyone can create an admin account on the admin web app
+  and register an organization (`registerOrganization`). It starts as
+  *pending* with them as its first admin and gets the default 5 ($70) and 10
+  ($100) packs. A platform admin approves it under "All organizations"; only
+  then can players find and join it.
+
 - **Credits are a ledger.** Each purchase, booking, cancellation and admin
   adjustment is a `creditLedger` entry; the balance is their sum per player
   per organization. Credits never expire.
@@ -49,6 +62,7 @@ Firebase CLI (`npm install -g firebase-tools`).
 pnpm install          # installs everything
 pnpm test             # business-rule tests
 pnpm typecheck
+pnpm test:rules       # Firestore security rules against the emulator (needs Java)
 cp apps/admin/.env.example apps/admin/.env.local
 firebase emulators:start --project demo-fsp   # in one terminal
 pnpm --dir apps/admin dev                       # admin web at http://localhost:5173
@@ -99,4 +113,4 @@ Never commit API keys, the service account key or the Zeffy token.
 - The exact JSON shape of Zeffy's webhook. `functions/src/domain/zeffy.ts`
   searches the payload for the player reference; check it against the first
   real test payment.
-- Phone sign-in on the mobile app (next pull request).
+- Players sign in with email and password for the pilot; phone sign-in can be added later.

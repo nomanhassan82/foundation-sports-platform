@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { logger } from "firebase-functions";
 import { defineSecret } from "firebase-functions/params";
 import { onRequest } from "firebase-functions/v2/https";
-import type { Booking, CreditPackage, KidProfile, Payment, Session, SessionSeries } from "@fsp/shared";
+import type { Booking, CreditPackage, FamilyMember, Payment, Session, SessionSeries, User } from "@fsp/shared";
 import { parseZeffyWebhook } from "./domain/zeffy";
 import { db, nowIso, REGION } from "./firebase";
 
@@ -22,7 +22,7 @@ function tokenMatches(given: unknown, expected: string): boolean {
 
 /**
  * Receives Zeffy's `payment.completed` webhook and applies it:
- * a credit pack adds credits to the ledger; a season enrols the player (or kid)
+ * a credit pack adds credits to the ledger; a season enrols the player (or a family member)
  * in every upcoming class of that training series.
  * Idempotent: the Zeffy payment id is the document id, so retries do nothing.
  */
@@ -44,7 +44,7 @@ export const zeffyWebhook = onRequest({ region: REGION, secrets: [ZEFFY_WEBHOOK_
     return;
   }
   const { providerPaymentId, amountCad, reference } = parsed.payment;
-  const { userId, orgId, kind, itemId, kidId } = reference;
+  const { userId, orgId, kind, itemId, memberId } = reference;
 
   await db.runTransaction(async (tx) => {
     const paymentRef = db.doc(`payments/zeffy_${providerPaymentId}`);
@@ -59,7 +59,7 @@ export const zeffyWebhook = onRequest({ region: REGION, secrets: [ZEFFY_WEBHOOK_
       provider: "zeffy" as const,
       providerPaymentId,
       createdAt: at,
-      ...(kidId ? { kidId } : {}),
+      ...(memberId ? { memberId } : {}),
     };
 
     if (kind === "pack") {
@@ -88,11 +88,12 @@ export const zeffyWebhook = onRequest({ region: REGION, secrets: [ZEFFY_WEBHOOK_
 
     // Season enrolment
     const series = (await tx.get(db.doc(`sessionSeries/${itemId}`))).data() as SessionSeries | undefined;
-    const kid = kidId ? ((await tx.get(db.doc(`users/${userId}/kids/${kidId}`))).data() as KidProfile | undefined) : undefined;
+    const member = memberId ? ((await tx.get(db.doc(`users/${userId}/family/${memberId}`))).data() as FamilyMember | undefined) : undefined;
+    const holder = (await tx.get(db.doc(`users/${userId}`))).data() as User | undefined;
     const upcoming = series
       ? await tx.get(db.collection("sessions").where("seriesId", "==", itemId).where("startsAt", ">", at))
       : null;
-    const valid = series && series.orgId === orgId && series.type === "training" && series.seasonPriceCad === amountCad && (!kidId || kid);
+    const valid = series && series.orgId === orgId && series.type === "training" && series.seasonPriceCad === amountCad && (!memberId || member);
 
     const payment: Payment = {
       ...base,
@@ -110,20 +111,20 @@ export const zeffyWebhook = onRequest({ region: REGION, secrets: [ZEFFY_WEBHOOK_
       orgId,
       seriesId: itemId,
       userId,
-      ...(kidId ? { kidId } : {}),
+      ...(memberId ? { memberId } : {}),
       paymentId: paymentRef.id,
       createdAt: at,
     });
-    const displayName = kid?.firstName ?? "Player";
+    const displayName = member?.firstName ?? holder?.name ?? "Player";
     for (const doc of upcoming.docs) {
       const session = doc.data() as Session;
-      const bookingId = `${doc.id}_${kidId ?? userId}`;
+      const bookingId = `${doc.id}_${memberId ?? userId}`;
       const booking: Booking = {
         id: bookingId,
         orgId,
         sessionId: doc.id,
         userId,
-        ...(kidId ? { kidId } : {}),
+        ...(memberId ? { memberId } : {}),
         displayName,
         status: "confirmed",
         viaSeasonEnrolment: enrolmentRef.id,

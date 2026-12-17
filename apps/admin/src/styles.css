@@ -16,3 +16,10 @@ th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #e3e5e8; 
 label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 label.inline { display: inline-flex; flex-direction: row; align-items: center; margin-right: 12px; }
 fieldset { border: 1px solid #e3e5e8; border-radius: 6px; padding: 8px 12px; }
+.muted { color: #5b6270; font-size: 14px; }
+.banner { background: #fff8e1; border: 1px solid #f0d58c; padding: 10px 14px; border-radius: 6px; }
+button.link { border: none; background: none; color: #1f6feb; padding: 4px 0; text-align: left; }
+.pill { padding: 2px 8px; border-radius: 10px; font-size: 12px; background: #eef0f3; }
+.pill.pending { background: #fff3cd; }
+.pill.active { background: #dcf5e3; }
+.pill.suspended { background: #fde2e1; }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { balanceOf, canCancel, checkBooking, encodePlayerReference, parsePlayerReference } from "./rules";
+import { balanceOf, canCancel, checkBooking, checkFamilyMember, encodePlayerReference, orgSlug, parsePlayerReference } from "./rules";
 
 const now = new Date("2026-12-10T12:00:00Z");
 const session = { status: "scheduled" as const, startsAt: "2026-12-12T01:00:00Z", capacity: 2, bookedCount: 1 };
@@ -44,7 +44,7 @@ describe("canCancel", () => {
 describe("player reference", () => {
   it("round-trips pack and season references", () => {
     const pack = { userId: "u1", orgId: "o1", kind: "pack" as const, itemId: "p10" };
-    const season = { userId: "u1", orgId: "o1", kind: "season" as const, itemId: "s1", kidId: "k1" };
+    const season = { userId: "u1", orgId: "o1", kind: "season" as const, itemId: "s1", memberId: "k1" };
     expect(parsePlayerReference(encodePlayerReference(pack))).toEqual(pack);
     expect(parsePlayerReference(encodePlayerReference(season))).toEqual(season);
   });
@@ -52,5 +52,33 @@ describe("player reference", () => {
     for (const bad of [undefined, "", "u1:o1", "u1:o1:gift:x", "u1:o1:pack:bad id", "a:b:pack:c:d:e"]) {
       expect(parsePlayerReference(bad)).toBeNull();
     }
+  });
+});
+
+describe("checkFamilyMember", () => {
+  const at = new Date("2026-12-05T00:00:00Z");
+  it("accepts a spouse with just a first name", () => {
+    expect(checkFamilyMember({ relation: "spouse", firstName: "Sara" }, at)).toEqual({ ok: true });
+  });
+  it("requires a birth year for a child", () => {
+    expect(checkFamilyMember({ relation: "child", firstName: "Ali" }, at).ok).toBe(false);
+  });
+  it("requires guardian consent for a child who may be under 13", () => {
+    expect(checkFamilyMember({ relation: "child", firstName: "Ali", birthYear: 2016 }, at).ok).toBe(false);
+    expect(checkFamilyMember({ relation: "child", firstName: "Ali", birthYear: 2013 }, at).ok).toBe(false);
+    expect(checkFamilyMember({ relation: "child", firstName: "Ali", birthYear: 2016, guardianConsentAt: "2026-12-05T00:00:00Z" }, at)).toEqual({ ok: true });
+    expect(checkFamilyMember({ relation: "child", firstName: "Ali", birthYear: 2012 }, at)).toEqual({ ok: true });
+  });
+  it("rejects bad input", () => {
+    expect(checkFamilyMember({ relation: "cousin", firstName: "A" }, at).ok).toBe(false);
+    expect(checkFamilyMember({ relation: "spouse", firstName: "  " }, at).ok).toBe(false);
+    expect(checkFamilyMember({ relation: "other", firstName: "A", birthYear: 2030 }, at).ok).toBe(false);
+  });
+});
+
+describe("orgSlug", () => {
+  it("makes a URL-safe id", () => {
+    expect(orgSlug("Calgary Racquet Club!")).toBe("calgary-racquet-club");
+    expect(orgSlug("Équipe Côté")).toBe("equipe-cote");
   });
 });
