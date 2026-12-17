@@ -48,7 +48,7 @@ basketball, badminton and football kids training seasons).
   Zeffy's signed webhook calls `zeffyWebhook`, which re-reads the payment from
   Zeffy's API, then adds credits for a pack or enrols the player in every
   upcoming class of a training season. `reconcileZeffyPayments` re-checks the
-  last 2 days every 2 minutes. Anything that doesn't match exactly is saved as
+  last 3 days every 15 minutes. Anything that doesn't match exactly is saved as
   `needs_review` instead of being applied. See [docs/zeffy-setup.md](docs/zeffy-setup.md).
 - **Every booking change sends a push** (`notifyBookingChange`).
 - **Sessions are generated nightly** from each session series, three weeks

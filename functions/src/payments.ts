@@ -18,7 +18,7 @@ const ZEFFY_API_KEY = defineSecret("ZEFFY_API_KEY");
 const ZEFFY_WEBHOOK_SECRET = defineSecret("ZEFFY_WEBHOOK_SECRET");
 
 /** How far back the safety-net sync looks for payments the webhook missed. */
-const RECONCILE_LOOKBACK_DAYS = 2;
+const RECONCILE_LOOKBACK_DAYS = 3;
 
 export type ApplyOutcome = "applied" | "needs_review" | "already_recorded" | "refund_flagged" | "not_succeeded" | "no_org";
 
@@ -223,12 +223,12 @@ export const zeffyWebhook = onRequest(
 );
 
 /**
- * Safety net: every 2 minutes, lists recent succeeded payments from Zeffy and
- * applies any the webhook missed. One Zeffy API call per run for a small org
- * (Zeffy allows 100 a minute); about 22,000 runs a month, inside the free tiers.
+ * Safety net: every 15 minutes, lists recent succeeded payments from Zeffy and
+ * applies any the webhook missed (the webhook normally applies them in seconds).
+ * One Zeffy API call per run for a small org; about 3,000 runs a month.
  */
 export const reconcileZeffyPayments = onSchedule(
-  { schedule: "every 2 minutes", region: REGION, secrets: [ZEFFY_API_KEY], retryCount: 0 },
+  { schedule: "every 15 minutes", region: REGION, secrets: [ZEFFY_API_KEY], retryCount: 0 },
   async () => {
     const since = Math.floor(Date.now() / 1000) - RECONCILE_LOOKBACK_DAYS * 24 * 3600;
     const raws = await listRecentZeffyPayments(ZEFFY_API_KEY.value(), since);
