@@ -98,7 +98,7 @@ pnpm test:rules       # Firestore security rules against the emulator (needs Jav
 cp apps/admin/.env.example apps/admin/.env.local
 firebase emulators:start --project demo-fsp   # in one terminal
 pnpm --dir apps/admin dev                       # admin web at http://localhost:5173
-pnpm --dir apps/mobile start                    # mobile app in Expo Go
+pnpm --dir apps/mobile start                    # mobile app in Expo Go (see docs/try-on-phone.md)
 ```
 
 ## Deploy (one-time setup, then automatic)
