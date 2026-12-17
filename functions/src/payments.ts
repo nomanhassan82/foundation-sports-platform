@@ -3,7 +3,7 @@ import { defineSecret } from "firebase-functions/params";
 import { onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import type { Booking, CreditPackage, FamilyMember, Payment, Session, SessionSeries, User } from "@fsp/shared";
-import { parseZeffyEvent, readZeffyPayment, verifyZeffySignature, type ZeffyPayment } from "./domain/zeffy";
+import { describeShape, parseZeffyEvent, readZeffyPayment, verifyZeffySignature, type ZeffyPayment } from "./domain/zeffy";
 import { db, nowIso, REGION } from "./firebase";
 import { getZeffyPayment, listRecentZeffyPayments } from "./zeffyClient";
 
@@ -176,6 +176,7 @@ export const zeffyWebhook = onRequest(
       }
       const outcome = await applyZeffyPayment(zp, await zeffyOrgId());
       logger.info("Zeffy webhook", { type: event.type, paymentId: zp.id, outcome });
+      if (outcome === "needs_review") logger.warn("Zeffy payment shape", { paymentId: zp.id, amountCad: zp.amountCad, hasReference: !!zp.reference, shape: describeShape(raw) });
       res.status(200).json({ outcome });
     } catch (err) {
       logger.error("Zeffy webhook failed; Zeffy will retry", { paymentId: event.paymentId, err: String(err) });
@@ -200,6 +201,7 @@ export const reconcileZeffyPayments = onSchedule(
       if (!zp) continue;
       const outcome = await applyZeffyPayment(zp, orgId);
       counts[outcome] = (counts[outcome] ?? 0) + 1;
+      if (outcome === "needs_review") logger.warn("Zeffy payment shape", { paymentId: zp.id, amountCad: zp.amountCad, hasReference: !!zp.reference, shape: describeShape(raw) });
     }
     logger.info("Zeffy reconcile", { seen: raws.length, ...counts });
   },

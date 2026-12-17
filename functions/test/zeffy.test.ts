@@ -91,3 +91,11 @@ describe("readZeffyList", () => {
     expect(readZeffyList({ data: [], has_more: false, next_cursor: "x" })).toEqual({ items: [], nextCursor: null });
   });
 });
+
+describe("describeShape", () => {
+  it("lists field types and keeps only amount-like values", async () => {
+    const { describeShape } = await import("../src/domain/zeffy");
+    const shape = describeShape({ id: "p1", amount: 300, buyer: { email: "a@b.c" }, line_items: [{ answers: [{ answer: "secret" }] }] });
+    expect(shape).toEqual({ id: "string", amount: "number:300", "buyer.email": "string", line_items: "array(1)", "line_items[0].answers": "array(1)", "line_items[0].answers[0].answer": "string" });
+  });
+});

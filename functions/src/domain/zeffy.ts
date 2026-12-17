@@ -142,3 +142,25 @@ export function readZeffyList(raw: unknown): { items: unknown[]; nextCursor: str
   const next = raw.has_more === true && typeof raw.next_cursor === "string" ? raw.next_cursor : null;
   return { items, nextCursor: next };
 }
+
+/**
+ * Field paths of a payment with value types only (no names, emails or answers),
+ * plus the raw values of amount, status and currency fields. Logged when a
+ * payment needs review, so the parser can be matched to Zeffy's real shape.
+ */
+export function describeShape(value: unknown, path = "", out: Record<string, string> = {}, depth = 0): Record<string, string> {
+  if (depth > 6 || Object.keys(out).length > 150) return out;
+  if (Array.isArray(value)) {
+    out[path || "$"] = `array(${value.length})`;
+    if (value.length > 0) describeShape(value[0], `${path}[0]`, out, depth + 1);
+    return out;
+  }
+  if (isObj(value)) {
+    for (const [k, v] of Object.entries(value)) describeShape(v, path ? `${path}.${k}` : k, out, depth + 1);
+    return out;
+  }
+  const key = path.split(".").pop() ?? "";
+  const safe = /amount|total|price|status|currency|quantity|fee|tip|type/i.test(key) && (typeof value === "number" || (typeof value === "string" && value.length <= 20));
+  out[path] = safe ? `${typeof value}:${String(value)}` : value === null ? "null" : typeof value;
+  return out;
+}
