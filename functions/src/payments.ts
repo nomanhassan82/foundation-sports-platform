@@ -2,6 +2,7 @@ import { logger } from "firebase-functions";
 import { defineSecret } from "firebase-functions/params";
 import { onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
+import type { PlayerReference } from "@fsp/shared";
 import type { Booking, CreditPackage, FamilyMember, Payment, Session, SessionSeries, User } from "@fsp/shared";
 import { describeShape, parseZeffyEvent, readZeffyPayment, verifyZeffySignature, type ZeffyPayment } from "./domain/zeffy";
 import { db, nowIso, REGION } from "./firebase";
@@ -27,6 +28,39 @@ async function zeffyOrgId(): Promise<string | null> {
   return cfg?.orgId ?? null;
 }
 
+const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * Zeffy lowercases form answers, but Firebase ids are case-sensitive. Finds the
+ * real ids for a lowercased reference: the user among the org's members, the
+ * family member among the holder's family, the pack or series among the org's.
+ * Ids that already exist as given are kept.
+ */
+export async function resolveReferenceCase(ref: PlayerReference): Promise<PlayerReference> {
+  let orgId = ref.orgId;
+  if (!(await db.doc(`organizations/${orgId}`).get()).exists) {
+    const orgs = await db.collection("organizations").select().get();
+    orgId = orgs.docs.find((d) => sameId(d.id, orgId))?.id ?? orgId;
+  }
+  let userId = ref.userId;
+  if (!(await db.doc(`users/${userId}`).get()).exists) {
+    const members = await db.collection("memberships").where("orgId", "==", orgId).select("userId").get();
+    userId = members.docs.map((d) => d.get("userId") as string).find((id) => typeof id === "string" && sameId(id, userId)) ?? userId;
+  }
+  let memberId = ref.memberId;
+  if (memberId && !(await db.doc(`users/${userId}/family/${memberId}`).get()).exists) {
+    const family = await db.collection(`users/${userId}/family`).select().get();
+    memberId = family.docs.find((d) => sameId(d.id, memberId!))?.id ?? memberId;
+  }
+  let itemId = ref.itemId;
+  const coll = ref.kind === "pack" ? "creditPackages" : ref.kind === "season" ? "sessionSeries" : null;
+  if (coll && !(await db.doc(`${coll}/${itemId}`).get()).exists) {
+    const items = await db.collection(coll).where("orgId", "==", orgId).select().get();
+    itemId = items.docs.find((d) => sameId(d.id, itemId))?.id ?? itemId;
+  }
+  return { ...ref, orgId, userId, itemId, ...(memberId ? { memberId } : {}) };
+}
+
 /**
  * Records one payment read from Zeffy's API and applies it: a credit pack adds
  * credits to the account holder's ledger; a season enrols the player or family
@@ -36,10 +70,13 @@ async function zeffyOrgId(): Promise<string | null> {
  */
 export async function applyZeffyPayment(zp: ZeffyPayment, accountOrgId: string | null): Promise<ApplyOutcome> {
   const paymentRef = db.doc(`payments/zeffy_${zp.id}`);
+  const ref = zp.reference ? await resolveReferenceCase(zp.reference) : null;
   return db.runTransaction(async (tx): Promise<ApplyOutcome> => {
     const existing = await tx.get(paymentRef);
-    if (existing.exists) {
-      const prev = existing.data() as Payment;
+    const prev = existing.exists ? (existing.data() as Payment) : undefined;
+    // An unresolved review is looked at again, e.g. after a player joins or a parser fix.
+    const retry = prev?.status === "needs_review" && !prev.resolvedBy;
+    if (prev && !retry) {
       if (zp.refunded && !prev.refundedInZeffy) {
         tx.update(paymentRef, { refundedInZeffy: true, refundedSeenAt: nowIso() });
         tx.create(db.collection("auditLog").doc(), { actorId: "zeffy", orgId: prev.orgId, action: "payment_refunded_in_zeffy", target: paymentRef.id, at: nowIso() });
@@ -50,7 +87,6 @@ export async function applyZeffyPayment(zp: ZeffyPayment, accountOrgId: string |
     if (zp.status !== "succeeded") return "not_succeeded";
 
     const at = nowIso();
-    const ref = zp.reference;
     const orgId = ref?.orgId ?? accountOrgId;
     if (!orgId) return "no_org";
 
@@ -65,15 +101,16 @@ export async function applyZeffyPayment(zp: ZeffyPayment, accountOrgId: string |
       ...(zp.createdAt ? { paidAt: zp.createdAt } : {}),
       ...(zp.refunded ? { refundedInZeffy: true } : {}),
       ...(ref?.memberId ? { memberId: ref.memberId } : {}),
-      createdAt: at,
+      createdAt: prev?.createdAt ?? at,
     };
     const review = (kind: Payment["kind"], reviewReason: string, extra: Partial<Payment> = {}): ApplyOutcome => {
+      if (retry && prev.reviewReason === reviewReason) return "already_recorded";
       tx.set(paymentRef, { ...base, kind, status: "needs_review", reviewReason, ...extra } satisfies Payment);
       return "needs_review";
     };
 
     if (!ref) return review("unknown", "missing_reference");
-    if (accountOrgId && ref.orgId !== accountOrgId) return review("unknown", "wrong_org", { orgId: accountOrgId });
+    if (accountOrgId && !sameId(ref.orgId, accountOrgId)) return review("unknown", "wrong_org", { orgId: accountOrgId });
     if (zp.currency !== "cad") return review("unknown", "not_cad");
     if (zp.refunded) return review("unknown", "refunded_before_applied");
 
