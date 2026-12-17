@@ -39,6 +39,7 @@ export const registerOrganization = onCall<{ name: string; city: string; sports:
       sports,
       city,
       cancelWindowHours: 24,
+      topUpAmountsCad: [70, 100],
       status: "pending",
       createdBy: uid,
       createdAt: at,
@@ -53,8 +54,6 @@ export const registerOrganization = onCall<{ name: string; city: string; sports:
     };
     tx.create(db.doc(`organizations/${orgId}`), org);
     tx.create(db.doc(`memberships/${membership.id}`), membership);
-    tx.create(db.collection("creditPackages").doc(`${orgId}-pack-5`), { id: `${orgId}-pack-5`, orgId, name: "5 sessions", credits: 5, priceCad: 70 });
-    tx.create(db.collection("creditPackages").doc(`${orgId}-pack-10`), { id: `${orgId}-pack-10`, orgId, name: "10 sessions", credits: 10, priceCad: 100 });
     return { orgId };
   });
 });

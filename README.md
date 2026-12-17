@@ -1,8 +1,8 @@
 # Foundation Sports Platform
 
-A multi-organization sports booking platform. Players join organizations, buy
-credit packs, book drop-in sessions and enrol kids in training seasons. Org
-admins run sessions, rosters, credits and sponsors from a web dashboard.
+A multi-organization sports booking platform. Players join organizations, top
+up a family wallet, book drop-in sessions and enrol kids in training seasons.
+Org admins run sessions, rosters, wallets and sponsors from a web dashboard.
 
 Pilot: one nonprofit organization in Calgary (badminton and tennis drop-ins;
 basketball, badminton and football kids training seasons).
@@ -28,26 +28,33 @@ basketball, badminton and football kids training seasons).
   family.
 - **Organizations.** Anyone can create an admin account on the admin web app
   and register an organization (`registerOrganization`). It starts as
-  *pending* with them as its first admin and gets the default 5 ($70) and 10
-  ($100) packs. A platform admin approves it under "All organizations"; only
+  *pending* with them as its first admin and default $70 and $100 wallet
+  top-ups. A platform admin approves it under "All organizations"; only
   then can players find and join it.
 
-- **Credits are a ledger.** Each purchase, booking, cancellation and admin
-  adjustment is a `creditLedger` entry; the balance is their sum per player
-  per organization. Credits never expire.
-- **Apps never write money or roster data.** Booking, cancelling, buying and
-  adjusting credits all go through Cloud Functions. Firestore rules block
+- **One dollar wallet per household per organization.** Each top-up,
+  booking, season, refund and admin adjustment is a `creditLedger` entry in
+  CAD cents (`amountCents`); the balance is their sum. The account holder tops
+  it up, and it pays for anyone in the family. It never expires. (Entries from
+  before the wallet have a credit `amount` and no `amountCents`; they are not
+  counted.)
+- **Apps never write money or roster data.** Booking, cancelling, enrolling
+  and adjusting wallets all go through Cloud Functions. Firestore rules block
   direct writes to `bookings`, `creditLedger`, `payments`,
   `seasonEnrolments` and `auditLog`.
-- **Booking** (`bookSession`) checks membership, capacity and balance and
-  writes the booking, the seat count and the ledger entry in one transaction.
+- **Booking** (`bookSession`) charges the series' drop-in price
+  (`dropInPriceCad`). It checks membership, capacity and balance and writes the
+  booking (with `paidCents`), the seat count and the ledger entry in one
+  transaction.
+- **Seasons** (`enrolInSeason`) take the season price from the wallet once and
+  book every upcoming class of the season for the chosen family member.
 - **Cancelling** (`cancelBooking`) is allowed until the org's window (24h by
-  default) and refunds the credit.
-- **Payments go through Zeffy.** The app opens the org's Zeffy form with a
-  player reference (`userId:orgId:pack|season|donation:itemId[:memberId]`).
+  default) and puts what the booking paid back in the wallet. Season classes
+  are not refunded automatically; an admin adjusts the wallet.
+- **Top-ups go through Zeffy.** The app shows a player reference
+  (`userId:orgId:topup:amountInCents`) to paste into the org's Zeffy form.
   Zeffy's signed webhook calls `zeffyWebhook`, which re-reads the payment from
-  Zeffy's API, then adds credits for a pack or enrols the player in every
-  upcoming class of a training season. `reconcileZeffyPayments` re-checks the
+  Zeffy's API and adds the amount to the wallet if it matches. `reconcileZeffyPayments` re-checks the
   last 3 days every 15 minutes. Anything that doesn't match exactly is saved as
   `needs_review` instead of being applied. See [docs/zeffy-setup.md](docs/zeffy-setup.md).
 - **Every booking change sends a push** (`notifyBookingChange`).
@@ -58,22 +65,24 @@ basketball, badminton and football kids training seasons).
 
 What an org admin can do today (`apps/admin`):
 
-- **Dashboard:** sessions this week, fill rate, pack sales this month,
+- **Dashboard:** sessions this week, fill rate, top-up sales this month,
   active sponsors and payments waiting for review. Click an upcoming session
   to open it.
-- **Session detail:** see the roster, add a member (with or without using a
-  credit), remove a booking (with or without a refund), change capacity, or
-  cancel the session. Cancelling refunds every credit booking and pushes a
+- **Session detail:** see the roster, add a member (charged to their wallet
+  or free), remove a booking (with or without a refund), change capacity, or
+  cancel the session. Cancelling refunds every drop-in booking and pushes a
   notice to each player (`adminAddToSession`, `adminRemoveBooking`,
   `onSessionCancelled`).
-- **Members:** credit balance per player, full ledger history, and manual
-  credit adjustments with a reason (`adjustCredits`).
-- **Payments:** every Zeffy payment, with a "needs review" filter. Apply the
-  right number of credits or dismiss with a note (`resolvePayment`).
+- **Members:** wallet balance per household, full ledger history, and manual
+  wallet adjustments in dollars with a reason (`adjustWallet`).
+- **Payments:** every Zeffy payment, with a "needs review" filter. Add it to
+  the wallet (the amount paid, or another amount) or dismiss with a note
+  (`resolvePayment`).
 - **Sponsors:** add sponsors, upload a banner (Cloud Storage, under 2 MB),
   and place it on home, org page, session card or confirmation slots with
   dates and a kid-safe flag.
-- **Session series, Settings, and All organizations** (platform admins:
+- **Session series** with a drop-in price per session or a season price,
+  **Settings** (Zeffy link and top-up amounts), and **All organizations** (platform admins:
   approve, suspend, reactivate).
 
 ## Run it locally
@@ -121,7 +130,7 @@ admin web app through GitHub Actions (`.github/workflows/deploy.yml`).
    The admin web app is then live at `https://YOUR_PROJECT_ID.web.app`.
 6. **Seed the pilot org:** run the "Seed pilot organization" workflow from the
    Actions tab with the org name and the admin's email. Its log prints a link
-   to set the admin password. It also creates the 5 ($70) and 10 ($100) packs.
+   to set the admin password. The org starts with $70 and $100 top-ups.
 7. **Connect Zeffy:** follow [docs/zeffy-setup.md](docs/zeffy-setup.md). The
    secrets `ZEFFY_API_KEY` and `ZEFFY_WEBHOOK_SECRET` must exist in Secret
    Manager before the first deploy.

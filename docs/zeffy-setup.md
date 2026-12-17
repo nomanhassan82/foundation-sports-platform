@@ -5,18 +5,21 @@ How in-app payments are confirmed, and the one-time setup for each environment
 
 ## How it works
 
-1. The app opens the org's Zeffy form. The form has a required **Player
-   reference** question, filled with
-   `userId:orgId:pack|season|donation:itemId[:memberId]`.
+1. In the Wallet tab the player picks a top-up amount, copies their player
+   reference (`userId:orgId:topup:amountInCents`, e.g. `...:topup:7000`) and
+   the app opens the org's Zeffy form. They pick the matching top-up item and
+   paste the reference into the required **Player reference** question.
 2. When the player pays, Zeffy calls the `zeffyWebhook` function. The function
    checks the `Zeffy-Signature` header, then **reads the payment back from
    Zeffy's API** with the API key. It never trusts the webhook body for money.
-3. If the payment succeeded in CAD and matches exactly:
-   - credit pack: the pack's credits go to the account holder for that org;
-   - season: the player or family member is enrolled in every upcoming class;
-   - donation: recorded, nothing else.
-4. Anything else (wrong amount, no reference, unknown player) shows in the
-   admin web app under **Payments > Needs review**.
+3. If the payment succeeded in CAD and the amount paid equals the top-up in
+   the reference, that amount goes into the household's wallet for that org.
+   A `donation` reference is recorded, nothing else.
+4. Anything else (wrong amount, no reference, unknown player, an old credit
+   pack or season item) shows in the admin web app under **Payments > Needs
+   review**, where an admin can add it to the wallet with one click.
+   Drop-ins and kids training seasons are paid from the wallet in the app, not
+   on Zeffy.
 5. Every 15 minutes `reconcileZeffyPayments` lists the last 3 days of
    succeeded payments from Zeffy and applies any the webhook missed. A refund
    made in Zeffy is flagged on the payment; credits are not taken back
@@ -55,7 +58,7 @@ access to the two secrets.
 2. Turn on the payment events (`payment.completed` and `payment.updated` at least).
    Also turn on the **Send notifications** switch in the same dialog. While it is
    off, Zeffy sends nothing, whatever events are ticked, and payments made then
-   are never re-sent (the 2-minute sync still picks them up).
+   are never re-sent (the 15-minute sync still picks them up).
 3. Copy the **signing secret** (starts with `whsec_`).
 4. Back in Secret Manager, open `ZEFFY_WEBHOOK_SECRET` > **New version**, paste
    it, and tick **Disable all past versions**.
@@ -63,19 +66,22 @@ access to the two secrets.
 
 ### 5. Forms
 
-On the credit pack, season and donation forms, add a required question named
-**Player reference** (short answer).
+The app opens the one Zeffy link saved in the admin **Settings**. On that
+form (a Zeffy Shop works well):
 
-The app opens the one Zeffy link saved in the admin **Settings**, so that form
-(a Zeffy Shop works well) needs an item for each credit pack and each kids
-training season, priced exactly as in the app. Zeffy can't pre-fill an answer
-from a link, so the Wallet tab shows the player's reference with a Copy button
-and the player pastes it into the Player reference question.
+- add one item per top-up amount listed in **Settings**, priced exactly the
+  same, e.g. "Wallet top-up $70" and "Wallet top-up $100";
+- add a required, buyer-level question named **Player reference** (short
+  answer).
+
+Zeffy can't pre-fill an answer from a link, so the Wallet tab shows the
+player's reference with a Copy button and the player pastes it.
 
 ### 6. Test (staging)
 
-Zeffy has no sandbox, so a test is a real charge. Buy a 5-pack ($70) with the
-tip set to $0, check that 5 credits appear, then refund it in Zeffy. If the
+Zeffy has no sandbox, so a test is a real charge. Top up the smallest amount
+with the tip set to $0, check that it appears in the Wallet, then refund it in
+Zeffy and remove it under Members. If the
 payment lands in Needs review instead, check the function logs
 (`zeffyWebhook`, `reconcileZeffyPayments`) and send them for a parser fix.
 

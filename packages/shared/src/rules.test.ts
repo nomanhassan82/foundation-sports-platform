@@ -1,32 +1,45 @@
 import { describe, expect, it } from "vitest";
-import { balanceOf, canCancel, checkBooking, checkFamilyMember, encodePlayerReference, openSeasons, orgSlug, parsePlayerReference, refundsCredit, summarizeSessions } from "./rules";
+import { balanceOf, canCancel, checkBooking, checkFamilyMember, encodePlayerReference, formatCents, openSeasons, orgSlug, parsePlayerReference, refundCents, summarizeSessions, toCents } from "./rules";
 
 const now = new Date("2026-12-10T12:00:00Z");
 const session = { status: "scheduled" as const, startsAt: "2026-12-12T01:00:00Z", capacity: 2, bookedCount: 1 };
 
 describe("balanceOf", () => {
-  it("sums only this user's entries in this org", () => {
+  it("sums only this user's cents in this org, ignoring old credit entries", () => {
     const entries = [
-      { userId: "u1", orgId: "o1", amount: 10 },
-      { userId: "u1", orgId: "o1", amount: -1 },
-      { userId: "u1", orgId: "o2", amount: 5 },
-      { userId: "u2", orgId: "o1", amount: 5 },
+      { userId: "u1", orgId: "o1", amountCents: 10000 },
+      { userId: "u1", orgId: "o1", amountCents: -1400 },
+      { userId: "u1", orgId: "o2", amountCents: 500 },
+      { userId: "u2", orgId: "o1", amountCents: 500 },
+      { userId: "u1", orgId: "o1", amount: 5 } as unknown as { userId: string; orgId: string; amountCents: number },
     ];
-    expect(balanceOf(entries, "u1", "o1")).toBe(9);
+    expect(balanceOf(entries, "u1", "o1")).toBe(8600);
     expect(balanceOf(entries, "u3", "o1")).toBe(0);
   });
 });
 
 describe("checkBooking", () => {
-  it("allows a booking with credits and a free slot", () => {
-    expect(checkBooking({ session, balance: 1, alreadyBooked: false, now })).toEqual({ ok: true });
+  const ok = { session, balanceCents: 1400, priceCents: 1400, alreadyBooked: false, now };
+  it("allows a booking when the wallet covers the price and a slot is free", () => {
+    expect(checkBooking(ok)).toEqual({ ok: true });
+    expect(checkBooking({ ...ok, balanceCents: 0, priceCents: 0 })).toEqual({ ok: true });
   });
-  it("rejects when full, out of credits, already booked, started or cancelled", () => {
-    expect(checkBooking({ session: { ...session, bookedCount: 2 }, balance: 3, alreadyBooked: false, now })).toEqual({ ok: false, reason: "full" });
-    expect(checkBooking({ session, balance: 0, alreadyBooked: false, now })).toEqual({ ok: false, reason: "no_credits" });
-    expect(checkBooking({ session, balance: 3, alreadyBooked: true, now })).toEqual({ ok: false, reason: "already_booked" });
-    expect(checkBooking({ session: { ...session, startsAt: "2026-12-10T11:00:00Z" }, balance: 3, alreadyBooked: false, now })).toEqual({ ok: false, reason: "session_started" });
-    expect(checkBooking({ session: { ...session, status: "cancelled" }, balance: 3, alreadyBooked: false, now })).toEqual({ ok: false, reason: "session_not_open" });
+  it("rejects when full, short of money, already booked, started or cancelled", () => {
+    expect(checkBooking({ ...ok, session: { ...session, bookedCount: 2 } })).toEqual({ ok: false, reason: "full" });
+    expect(checkBooking({ ...ok, balanceCents: 1399 })).toEqual({ ok: false, reason: "low_balance" });
+    expect(checkBooking({ ...ok, alreadyBooked: true })).toEqual({ ok: false, reason: "already_booked" });
+    expect(checkBooking({ ...ok, session: { ...session, startsAt: "2026-12-10T11:00:00Z" } })).toEqual({ ok: false, reason: "session_started" });
+    expect(checkBooking({ ...ok, session: { ...session, status: "cancelled" } })).toEqual({ ok: false, reason: "session_not_open" });
+  });
+});
+
+describe("money", () => {
+  it("converts dollars to cents and formats cents", () => {
+    expect(toCents(14)).toBe(1400);
+    expect(toCents(19.99)).toBe(1999);
+    expect(formatCents(7000)).toBe("$70");
+    expect(formatCents(1350)).toBe("$13.50");
+    expect(formatCents(-1400)).toBe("-$14");
   });
 });
 
@@ -42,7 +55,9 @@ describe("canCancel", () => {
 });
 
 describe("player reference", () => {
-  it("round-trips pack and season references", () => {
+  it("round-trips top-up, pack and season references", () => {
+    const topup = { userId: "u1", orgId: "o1", kind: "topup" as const, itemId: "7000" };
+    expect(parsePlayerReference(encodePlayerReference(topup))).toEqual(topup);
     const pack = { userId: "u1", orgId: "o1", kind: "pack" as const, itemId: "p10" };
     const season = { userId: "u1", orgId: "o1", kind: "season" as const, itemId: "s1", memberId: "k1" };
     expect(parsePlayerReference(encodePlayerReference(pack))).toEqual(pack);
@@ -83,12 +98,12 @@ describe("orgSlug", () => {
   });
 });
 
-describe("refundsCredit", () => {
-  it("refunds credit bookings only", () => {
-    expect(refundsCredit({})).toBe(true);
-    expect(refundsCredit({ creditUsed: true })).toBe(true);
-    expect(refundsCredit({ creditUsed: false })).toBe(false);
-    expect(refundsCredit({ viaSeasonEnrolment: "e1" })).toBe(false);
+describe("refundCents", () => {
+  it("returns what the booking paid, nothing for season classes or free adds", () => {
+    expect(refundCents({ paidCents: 1400 })).toBe(1400);
+    expect(refundCents({})).toBe(0);
+    expect(refundCents({ paidCents: 0 })).toBe(0);
+    expect(refundCents({ viaSeasonEnrolment: "e1", paidCents: 1400 })).toBe(0);
   });
 });
 

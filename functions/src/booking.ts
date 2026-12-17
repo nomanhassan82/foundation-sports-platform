@@ -1,18 +1,23 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
-import { canCancel, checkBooking, refundsCredit, type Booking, type FamilyMember, type Organization, type Session, type User } from "@fsp/shared";
+import { canCancel, checkBooking, refundCents, toCents, type Booking, type FamilyMember, type Organization, type Session, type SessionSeries, type User } from "@fsp/shared";
 import { membershipId, requireUid } from "./auth";
 import { db, nowIso, REGION } from "./firebase";
+import { walletBalanceTx } from "./wallet";
 
 const MESSAGES: Record<string, string> = {
   session_not_open: "This session is not open for booking.",
   session_started: "This session has already started.",
   already_booked: "You're already booked for this session.",
   full: "This session is full.",
-  no_credits: "You have no credits left for this organization.",
+  low_balance: "Your wallet doesn't have enough for this session. Top up first.",
 };
 
-/** Books one drop-in session with one credit. Capacity, balance and the ledger change in one transaction. */
+/**
+ * Books one drop-in session for the account holder or a family member, paid
+ * from the household's wallet at the series' drop-in price. Capacity, balance
+ * and the ledger change in one transaction.
+ */
 export const bookSession = onCall<{ sessionId: string; memberId?: string }>({ region: REGION }, async (req) => {
   const uid = requireUid(req);
   const { sessionId, memberId } = req.data ?? {};
@@ -28,11 +33,17 @@ export const bookSession = onCall<{ sessionId: string; memberId?: string }>({ re
     const memberSnap = await tx.get(db.doc(`memberships/${membershipId(session.orgId, uid)}`));
     if (!memberSnap.exists) throw new HttpsError("permission-denied", "Join this organization first.");
 
+    const series = (await tx.get(db.doc(`sessionSeries/${session.seriesId}`))).data() as SessionSeries | undefined;
+    if (typeof series?.dropInPriceCad !== "number" || series.dropInPriceCad < 0) {
+      throw new HttpsError("failed-precondition", "This session has no price yet. Ask the organization.");
+    }
+    const priceCents = toCents(series.dropInPriceCad);
+
     let displayName: string;
     if (memberId) {
-      const memberSnap = await tx.get(db.doc(`users/${uid}/family/${memberId}`));
-      if (!memberSnap.exists) throw new HttpsError("not-found", "Family member not found.");
-      displayName = (memberSnap.data() as FamilyMember).firstName;
+      const familySnap = await tx.get(db.doc(`users/${uid}/family/${memberId}`));
+      if (!familySnap.exists) throw new HttpsError("not-found", "Family member not found.");
+      displayName = (familySnap.data() as FamilyMember).firstName;
     } else {
       const userSnap = await tx.get(db.doc(`users/${uid}`));
       displayName = (userSnap.data() as User | undefined)?.name ?? "Player";
@@ -43,12 +54,8 @@ export const bookSession = onCall<{ sessionId: string; memberId?: string }>({ re
     const existing = await tx.get(bookingRef);
     const alreadyBooked = existing.exists && (existing.data() as Booking).status === "confirmed";
 
-    const ledger = await tx.get(
-      db.collection("creditLedger").where("userId", "==", uid).where("orgId", "==", session.orgId),
-    );
-    const balance = ledger.docs.reduce((sum, d) => sum + (d.get("amount") as number), 0);
-
-    const check = checkBooking({ session, balance, alreadyBooked, now: new Date() });
+    const balanceCents = await walletBalanceTx(tx, uid, session.orgId);
+    const check = checkBooking({ session, balanceCents, priceCents, alreadyBooked, now: new Date() });
     if (!check.ok) throw new HttpsError("failed-precondition", MESSAGES[check.reason], { reason: check.reason });
 
     const createdAt = nowIso();
@@ -60,23 +67,26 @@ export const bookSession = onCall<{ sessionId: string; memberId?: string }>({ re
       ...(memberId ? { memberId } : {}),
       displayName,
       status: "confirmed",
+      paidCents: priceCents,
       createdAt,
     };
-    tx.set(bookingRef, { ...booking, creditUsed: true });
+    tx.set(bookingRef, booking);
     tx.update(sessionRef, { bookedCount: FieldValue.increment(1) });
-    tx.create(db.collection("creditLedger").doc(), {
-      userId: uid,
-      orgId: session.orgId,
-      amount: -1,
-      reason: "booking",
-      bookingId,
-      createdAt,
-    });
-    return { bookingId, balance: balance - 1 };
+    if (priceCents > 0) {
+      tx.create(db.collection("creditLedger").doc(), {
+        userId: uid,
+        orgId: session.orgId,
+        amountCents: -priceCents,
+        reason: "booking",
+        bookingId,
+        createdAt,
+      });
+    }
+    return { bookingId, balanceCents: balanceCents - priceCents };
   });
 });
 
-/** Cancels a booking. A drop-in cancelled before the org's window gets its credit back. */
+/** Cancels a booking. A drop-in cancelled before the org's window gets its price back in the wallet. */
 export const cancelBooking = onCall<{ bookingId: string }>({ region: REGION }, async (req) => {
   const uid = requireUid(req);
   const { bookingId } = req.data ?? {};
@@ -100,16 +110,17 @@ export const cancelBooking = onCall<{ bookingId: string }>({ region: REGION }, a
     const at = nowIso();
     tx.update(bookingRef, { status: "cancelled", cancelledAt: at });
     tx.update(sessionRef, { bookedCount: FieldValue.increment(-1) });
-    if (refundsCredit(booking)) {
+    const back = refundCents(booking);
+    if (back > 0) {
       tx.create(db.collection("creditLedger").doc(), {
         userId: uid,
         orgId: booking.orgId,
-        amount: 1,
+        amountCents: back,
         reason: "refund",
         bookingId,
         createdAt: at,
       });
     }
-    return { ok: true };
+    return { ok: true, refundedCents: back };
   });
 });

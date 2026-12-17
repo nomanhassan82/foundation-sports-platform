@@ -8,9 +8,11 @@ export type FamilyRelation = "spouse" | "child" | "other";
 export type SessionType = "dropin" | "training";
 export type SessionStatus = "scheduled" | "cancelled" | "completed";
 export type BookingStatus = "confirmed" | "cancelled";
-export type LedgerReason = "purchase" | "booking" | "refund" | "admin_adjust";
+/** "purchase" is the retired credit-pack reason, kept so old entries still read. */
+export type LedgerReason = "topup" | "booking" | "season" | "refund" | "admin_adjust" | "purchase";
 /** "unknown" = no usable player reference; an org admin reviews it. */
-export type PaymentKind = "credit_pack" | "season" | "donation" | "unknown";
+/** "credit_pack" and "season" are retired Zeffy items, kept so old payments still read. */
+export type PaymentKind = "topup" | "credit_pack" | "season" | "donation" | "unknown";
 
 /**
  * users/{userId} — the account holder. One account holder manages the whole
@@ -55,6 +57,8 @@ export interface Organization {
   city: string;
   cancelWindowHours: number; // 24 by default
   zeffyFormUrl?: string;
+  /** Wallet top-up amounts sold on the Zeffy form, in CAD, e.g. [70, 100]. */
+  topUpAmountsCad?: number[];
   status: OrgStatus;
   /** Account that registered the org; becomes its first admin. */
   createdBy: string;
@@ -89,7 +93,8 @@ export interface SessionSeries {
   capacity: number;
   startsOn: string; // YYYY-MM-DD
   endsOn?: string; // required for training seasons
-  seasonPriceCad?: number; // training seasons only; set per sport by the org admin
+  seasonPriceCad?: number; // training seasons only; paid from the wallet once per season
+  dropInPriceCad?: number; // drop-ins only; taken from the wallet per booking
 }
 
 /** sessions/{sessionId} — one occurrence of a series. */
@@ -116,7 +121,9 @@ export interface Booking {
   displayName: string; // shown on the read-only roster
   status: BookingStatus;
   viaSeasonEnrolment?: string; // enrolment id when booked by a season
-  /** false when an admin added the player without using a credit */
+  /** What the wallet paid for this booking, in cents; refunded in full on cancellation. */
+  paidCents?: number;
+  /** Retired credit flag: false when an admin added the player for free. */
   creditUsed?: boolean;
   /** why it was cancelled, when not by the player */
   cancelReason?: "session_cancelled" | "removed_by_admin";
@@ -124,21 +131,28 @@ export interface Booking {
   cancelledAt?: string;
 }
 
-/** creditLedger/{entryId} — balance = sum(amount) per user per org. */
+/**
+ * creditLedger/{entryId} — the household's wallet for one org, in CAD cents.
+ * Balance = sum(amountCents) per user per org.
+ */
 export interface CreditLedgerEntry {
   id: string;
   userId: string;
   orgId: string;
-  amount: number; // +5, +10, -1, +1 ...
+  /** +7000 for a $70 top-up, -1400 for a $14 drop-in ... */
+  amountCents: number;
+  /** Retired credit count from before the wallet; not part of the balance. */
+  amount?: number;
   reason: LedgerReason;
   bookingId?: string;
+  enrolmentId?: string;
   paymentId?: string;
   actorId?: string; // admin who made an adjustment
   note?: string;
   createdAt: string;
 }
 
-/** creditPackages/{packageId} */
+/** creditPackages/{packageId} — retired: replaced by Organization.topUpAmountsCad. */
 export interface CreditPackage {
   id: string;
   orgId: string;
@@ -154,7 +168,10 @@ export interface SeasonEnrolment {
   seriesId: string;
   userId: string;
   memberId?: string;
-  paymentId: string;
+  /** Zeffy payment, for seasons paid on Zeffy before the wallet. */
+  paymentId?: string;
+  /** What the wallet paid, in cents. */
+  paidCents?: number;
   createdAt: string;
 }
 
@@ -164,6 +181,8 @@ export interface Payment {
   orgId: string;
   userId: string;
   kind: PaymentKind;
+  /** Top-up: what was added to the wallet, in cents. */
+  topUpCents?: number;
   packageId?: string;
   seriesId?: string;
   memberId?: string;

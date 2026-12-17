@@ -1,5 +1,5 @@
 export { bookSession, cancelBooking } from "./booking";
-export { adjustCredits } from "./admin";
+export { adjustWallet, enrolInSeason } from "./wallet";
 export { reconcileZeffyPayments, zeffyWebhook } from "./payments";
 export { notifyBookingChange } from "./notifications";
 export { generateSessions } from "./scheduler";

@@ -3,7 +3,7 @@ import { defineSecret } from "firebase-functions/params";
 import { onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import type { PlayerReference } from "@fsp/shared";
-import type { Booking, CreditPackage, FamilyMember, Payment, Session, SessionSeries, User } from "@fsp/shared";
+import { toCents, type Payment } from "@fsp/shared";
 import { describeShape, parseZeffyEvent, readZeffyPayment, verifyZeffySignature, type ZeffyPayment } from "./domain/zeffy";
 import { db, nowIso, REGION } from "./firebase";
 import { getZeffyPayment, listRecentZeffyPayments } from "./zeffyClient";
@@ -62,9 +62,8 @@ export async function resolveReferenceCase(ref: PlayerReference): Promise<Player
 }
 
 /**
- * Records one payment read from Zeffy's API and applies it: a credit pack adds
- * credits to the account holder's ledger; a season enrols the player or family
- * member in every upcoming class of that training series; a donation is recorded.
+ * Records one payment read from Zeffy's API and applies it: a top-up adds the
+ * amount paid to the account holder's wallet for that org; a donation is recorded.
  * Anything that doesn't match exactly waits for an org admin as "needs review".
  * Idempotent: the Zeffy payment id is the document id.
  */
@@ -122,60 +121,26 @@ export async function applyZeffyPayment(zp: ZeffyPayment, accountOrgId: string |
       return "applied";
     }
 
-    if (ref.kind === "pack") {
-      const pack = (await tx.get(db.doc(`creditPackages/${ref.itemId}`))).data() as CreditPackage | undefined;
-      if (!pack || pack.orgId !== ref.orgId) return review("credit_pack", "unknown_package", { packageId: ref.itemId });
-      if (pack.priceCad !== zp.amountCad) return review("credit_pack", "amount_mismatch", { packageId: ref.itemId });
-      tx.set(paymentRef, { ...base, kind: "credit_pack", packageId: ref.itemId, status: "applied" } satisfies Payment);
+    if (ref.kind === "topup") {
+      // itemId is the top-up amount in cents; the player must have paid exactly that.
+      const expected = /^\d{1,7}$/.test(ref.itemId) ? Number(ref.itemId) : NaN;
+      if (!Number.isInteger(expected) || expected <= 0) return review("topup", "unknown_topup");
+      if (toCents(zp.amountCad) !== expected) return review("topup", "amount_mismatch");
+      tx.set(paymentRef, { ...base, kind: "topup", topUpCents: expected, status: "applied" } satisfies Payment);
       tx.create(db.collection("creditLedger").doc(), {
         userId: ref.userId,
         orgId: ref.orgId,
-        amount: pack.credits,
-        reason: "purchase",
+        amountCents: expected,
+        reason: "topup",
         paymentId: paymentRef.id,
         createdAt: at,
       });
       return "applied";
     }
 
-    // Season enrolment
-    const series = (await tx.get(db.doc(`sessionSeries/${ref.itemId}`))).data() as SessionSeries | undefined;
-    const member = ref.memberId ? ((await tx.get(db.doc(`users/${ref.userId}/family/${ref.memberId}`))).data() as FamilyMember | undefined) : undefined;
-    if (!series || series.orgId !== ref.orgId || series.type !== "training") return review("season", "unknown_series", { seriesId: ref.itemId });
-    if (ref.memberId && !member) return review("season", "unknown_member", { seriesId: ref.itemId });
-    if (series.seasonPriceCad !== zp.amountCad) return review("season", "amount_or_item_mismatch", { seriesId: ref.itemId });
-
-    const upcoming = await tx.get(db.collection("sessions").where("seriesId", "==", ref.itemId).where("startsAt", ">", at));
-    tx.set(paymentRef, { ...base, kind: "season", seriesId: ref.itemId, status: "applied" } satisfies Payment);
-    const enrolmentRef = db.collection("seasonEnrolments").doc();
-    tx.create(enrolmentRef, {
-      id: enrolmentRef.id,
-      orgId: ref.orgId,
-      seriesId: ref.itemId,
-      userId: ref.userId,
-      ...(ref.memberId ? { memberId: ref.memberId } : {}),
-      paymentId: paymentRef.id,
-      createdAt: at,
-    });
-    const displayName = member?.firstName ?? (holder.data() as User).name ?? "Player";
-    for (const doc of upcoming.docs) {
-      const session = doc.data() as Session;
-      const bookingId = `${doc.id}_${ref.memberId ?? ref.userId}`;
-      const booking: Booking = {
-        id: bookingId,
-        orgId: ref.orgId,
-        sessionId: doc.id,
-        userId: ref.userId,
-        ...(ref.memberId ? { memberId: ref.memberId } : {}),
-        displayName,
-        status: "confirmed",
-        viaSeasonEnrolment: enrolmentRef.id,
-        createdAt: at,
-      };
-      tx.set(db.doc(`bookings/${bookingId}`), booking);
-      tx.update(doc.ref, { bookedCount: session.bookedCount + 1 });
-    }
-    return "applied";
+    // Credit packs and Zeffy season items were retired for the wallet. An
+    // admin can apply such a payment as a wallet top-up from Payments.
+    return review(ref.kind === "pack" ? "credit_pack" : "season", "retired_item", ref.kind === "pack" ? { packageId: ref.itemId } : { seriesId: ref.itemId });
   });
 }
 
