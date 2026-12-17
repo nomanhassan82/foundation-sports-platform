@@ -54,7 +54,7 @@ export function Payments({ orgId }: { orgId: string }) {
   return (
     <section>
       <h1>Payments</h1>
-      <p className="muted">Payments are confirmed with Zeffy automatically (instantly, and re-checked every 30 minutes). Refunds are made in Zeffy; then adjust the player's credits under Members.</p>
+      <p className="muted">Payments are confirmed with Zeffy automatically (instantly, and re-checked every 2 minutes). Refunds are made in Zeffy; then adjust the player's credits under Members.</p>
       <div className="row">
         <button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>All ({payments.length})</button>
         <button className={filter === "needs_review" ? "active" : ""} onClick={() => setFilter("needs_review")}>Needs review ({review.length})</button>
