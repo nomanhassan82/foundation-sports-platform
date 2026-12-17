@@ -1,11 +1,11 @@
 import { collection, doc, onSnapshot, orderBy, query, updateDoc, where } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useState } from "react";
-import type { Booking, Membership, Session } from "@fsp/shared";
+import { formatCents, type Booking, type Membership, type Session } from "@fsp/shared";
 import { db, functions } from "../firebase";
 import { errorMessage, fmtDateTime } from "../format";
 
-const addToSession = httpsCallable<{ sessionId: string; userId: string; chargeCredit: boolean }, { bookingId: string }>(functions, "adminAddToSession");
+const addToSession = httpsCallable<{ sessionId: string; userId: string; charge: boolean }, { bookingId: string }>(functions, "adminAddToSession");
 const removeBooking = httpsCallable<{ bookingId: string; refund: boolean }, { ok: boolean }>(functions, "adminRemoveBooking");
 
 /** Live roster for one session: add or remove players, change capacity, cancel the session. */
@@ -78,11 +78,11 @@ export function SessionDetail({ sessionId, orgId, onBack }: { sessionId: string;
               <td>{b.displayName}</td>
               <td>{holderName(b.userId)}</td>
               <td>{fmtDateTime(b.createdAt)}</td>
-              <td>{b.viaSeasonEnrolment ? "Season" : b.creditUsed === false ? "Added free" : "1 credit"}</td>
+              <td>{b.viaSeasonEnrolment ? "Season" : b.paidCents ? `Wallet ${formatCents(b.paidCents)}` : b.paidCents === 0 || b.creditUsed === false ? "Added free" : "1 credit (old)"}</td>
               <td>
                 {open && (
                   <>
-                    <button disabled={busy} onClick={() => run(() => removeBooking({ bookingId: b.id, refund: true }), `${b.displayName} removed, credit returned.`)}>Remove + refund</button>{" "}
+                    <button disabled={busy} onClick={() => run(() => removeBooking({ bookingId: b.id, refund: true }), `${b.displayName} removed, money returned to their wallet.`)}>Remove + refund</button>{" "}
                     <button disabled={busy} onClick={() => run(() => removeBooking({ bookingId: b.id, refund: false }), `${b.displayName} removed.`)}>Remove</button>
                   </>
                 )}
@@ -102,11 +102,11 @@ export function SessionDetail({ sessionId, orgId, onBack }: { sessionId: string;
               <option value="">Choose a member</option>
               {members.map((m) => <option key={m.userId} value={m.userId}>{m.displayName}</option>)}
             </select>
-            <label className="inline"><input type="checkbox" checked={charge} onChange={(e) => setCharge(e.target.checked)} /> Use one of their credits</label>
+            <label className="inline"><input type="checkbox" checked={charge} onChange={(e) => setCharge(e.target.checked)} /> Charge the drop-in price to their wallet</label>
             <p className="muted">Family members book themselves through the account holder's app.</p>
             <button
               disabled={busy || !addUser}
-              onClick={() => run(() => addToSession({ sessionId, userId: addUser, chargeCredit: charge }), "Player added.")}
+              onClick={() => run(() => addToSession({ sessionId, userId: addUser, charge }), "Player added.")}
             >Add to session</button>
           </div>
 
@@ -118,7 +118,7 @@ export function SessionDetail({ sessionId, orgId, onBack }: { sessionId: string;
               className="danger"
               disabled={busy}
               onClick={() => {
-                if (window.confirm(`Cancel this session? ${confirmed.length} booked players will be notified and credit bookings refunded. Season players are not refunded automatically.`)) {
+                if (window.confirm(`Cancel this session? ${confirmed.length} booked players will be notified and drop-in bookings refunded to their wallets. Season players are not refunded automatically.`)) {
                   run(() => updateDoc(doc(db, "sessions", sessionId), { status: "cancelled" }), "Session cancelled. Players are being notified and refunded.");
                 }
               }}

@@ -2,19 +2,20 @@ import { FieldValue } from "firebase-admin/firestore";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { refundsCredit, type Booking, type CreditPackage, type FamilyMember, type Payment, type Session, type User } from "@fsp/shared";
+import { formatCents, refundCents, toCents, type Booking, type FamilyMember, type Payment, type Session, type SessionSeries, type User } from "@fsp/shared";
 import { membershipId, requireOrgAdmin, requireUid } from "./auth";
 import { db, nowIso, REGION } from "./firebase";
+import { walletBalanceTx } from "./wallet";
 
 /**
  * Org admin adds a household member (the account holder or one of their family)
- * to a session. With chargeCredit they pay one credit as if they booked it.
+ * to a session. With charge, the drop-in price comes out of their wallet as if they booked it.
  */
-export const adminAddToSession = onCall<{ sessionId: string; userId: string; memberId?: string; chargeCredit: boolean }>(
+export const adminAddToSession = onCall<{ sessionId: string; userId: string; memberId?: string; charge: boolean }>(
   { region: REGION },
   async (req) => {
     const uid = requireUid(req);
-    const { sessionId, userId, memberId, chargeCredit } = req.data ?? {};
+    const { sessionId, userId, memberId, charge } = req.data ?? {};
     if (typeof sessionId !== "string" || typeof userId !== "string") throw new HttpsError("invalid-argument", "sessionId and userId are required.");
     const sessionRef = db.doc(`sessions/${sessionId}`);
     const first = (await sessionRef.get()).data() as Session | undefined;
@@ -37,10 +38,13 @@ export const adminAddToSession = onCall<{ sessionId: string; userId: string; mem
       const existing = (await tx.get(bookingRef)).data() as Booking | undefined;
       if (existing?.status === "confirmed") throw new HttpsError("already-exists", "Already booked.");
 
-      if (chargeCredit) {
-        const ledger = await tx.get(db.collection("creditLedger").where("userId", "==", userId).where("orgId", "==", session.orgId));
-        const balance = ledger.docs.reduce((n, d) => n + (d.get("amount") as number), 0);
-        if (balance < 1) throw new HttpsError("failed-precondition", "They have no credits. Add them without a credit, or adjust their credits first.");
+      let priceCents = 0;
+      if (charge) {
+        const series = (await tx.get(db.doc(`sessionSeries/${session.seriesId}`))).data() as SessionSeries | undefined;
+        if (typeof series?.dropInPriceCad !== "number") throw new HttpsError("failed-precondition", "This session has no drop-in price. Set one, or add them free.");
+        priceCents = toCents(series.dropInPriceCad);
+        const balance = await walletBalanceTx(tx, userId, session.orgId);
+        if (balance < priceCents) throw new HttpsError("failed-precondition", `Their wallet has ${formatCents(balance)}. Add them free, or adjust their wallet first.`);
       }
 
       const at = nowIso();
@@ -52,13 +56,13 @@ export const adminAddToSession = onCall<{ sessionId: string; userId: string; mem
         ...(memberId ? { memberId } : {}),
         displayName: member?.firstName ?? holder?.name ?? "Player",
         status: "confirmed",
-        creditUsed: Boolean(chargeCredit),
+        paidCents: priceCents,
         createdAt: at,
       };
       tx.set(bookingRef, booking);
       tx.update(sessionRef, { bookedCount: FieldValue.increment(1) });
-      if (chargeCredit) {
-        tx.create(db.collection("creditLedger").doc(), { userId, orgId: session.orgId, amount: -1, reason: "booking", bookingId, actorId: uid, createdAt: at });
+      if (priceCents > 0) {
+        tx.create(db.collection("creditLedger").doc(), { userId, orgId: session.orgId, amountCents: -priceCents, reason: "booking", bookingId, actorId: uid, createdAt: at });
       }
       tx.create(db.collection("auditLog").doc(), { actorId: uid, orgId: session.orgId, action: "add_to_session", target: bookingId, at });
       return { bookingId };
@@ -66,7 +70,7 @@ export const adminAddToSession = onCall<{ sessionId: string; userId: string; mem
   },
 );
 
-/** Org admin removes a booking at any time, optionally returning the credit. */
+/** Org admin removes a booking at any time, optionally returning what it paid to the wallet. */
 export const adminRemoveBooking = onCall<{ bookingId: string; refund: boolean }>({ region: REGION }, async (req) => {
   const uid = requireUid(req);
   const { bookingId, refund } = req.data ?? {};
@@ -82,8 +86,9 @@ export const adminRemoveBooking = onCall<{ bookingId: string; refund: boolean }>
     const at = nowIso();
     tx.update(bookingRef, { status: "cancelled", cancelledAt: at, cancelReason: "removed_by_admin" });
     tx.update(db.doc(`sessions/${booking.sessionId}`), { bookedCount: FieldValue.increment(-1) });
-    if (refund && refundsCredit(booking)) {
-      tx.create(db.collection("creditLedger").doc(), { userId: booking.userId, orgId: booking.orgId, amount: 1, reason: "refund", bookingId, actorId: uid, createdAt: at });
+    const back = refund ? refundCents(booking) : 0;
+    if (back > 0) {
+      tx.create(db.collection("creditLedger").doc(), { userId: booking.userId, orgId: booking.orgId, amountCents: back, reason: "refund", bookingId, actorId: uid, createdAt: at });
     }
     tx.create(db.collection("auditLog").doc(), { actorId: uid, orgId: booking.orgId, action: refund ? "remove_booking_refund" : "remove_booking", target: bookingId, at });
     return { ok: true };
@@ -92,7 +97,7 @@ export const adminRemoveBooking = onCall<{ bookingId: string; refund: boolean }>
 
 /**
  * When an admin cancels a session, every confirmed booking is cancelled and
- * credit bookings get their credit back. Each booking change sends its own push.
+ * drop-in bookings get what they paid back in the wallet. Each booking change sends its own push.
  */
 export const onSessionCancelled = onDocumentUpdated({ document: "sessions/{sessionId}", region: REGION }, async (event) => {
   const before = event.data?.before.data() as Session | undefined;
@@ -106,8 +111,9 @@ export const onSessionCancelled = onDocumentUpdated({ document: "sessions/{sessi
   for (const doc of bookings.docs) {
     const b = doc.data() as Booking;
     writer.update(doc.ref, { status: "cancelled", cancelledAt: at, cancelReason: "session_cancelled" });
-    if (refundsCredit(b)) {
-      writer.create(db.collection("creditLedger").doc(), { userId: b.userId, orgId: b.orgId, amount: 1, reason: "refund", bookingId: b.id, createdAt: at });
+    const back = refundCents(b);
+    if (back > 0) {
+      writer.create(db.collection("creditLedger").doc(), { userId: b.userId, orgId: b.orgId, amountCents: back, reason: "refund", bookingId: b.id, createdAt: at });
     }
   }
   writer.update(event.data!.after.ref, { bookedCount: 0 });
@@ -116,14 +122,15 @@ export const onSessionCancelled = onDocumentUpdated({ document: "sessions/{sessi
 });
 
 /**
- * Org admin resolves a Zeffy payment that needed review: "apply" grants the
- * pack's credits (or a given number); "dismiss" closes it, e.g. after a refund in Zeffy.
+ * Org admin resolves a Zeffy payment that needed review: "apply" adds the
+ * amount paid (or a given amount, in cents) to the household's wallet;
+ * "dismiss" closes it, e.g. after a refund in Zeffy.
  */
-export const resolvePayment = onCall<{ paymentId: string; action: "apply" | "dismiss"; credits?: number; note: string }>(
+export const resolvePayment = onCall<{ paymentId: string; action: "apply" | "dismiss"; amountCents?: number; note: string }>(
   { region: REGION },
   async (req) => {
     const uid = requireUid(req);
-    const { paymentId, action, credits, note } = req.data ?? {};
+    const { paymentId, action, amountCents, note } = req.data ?? {};
     if (typeof paymentId !== "string" || (action !== "apply" && action !== "dismiss")) throw new HttpsError("invalid-argument", "paymentId and action are required.");
     if (typeof note !== "string" || note.trim().length < 3) throw new HttpsError("invalid-argument", "Add a short note.");
     const paymentRef = db.doc(`payments/${paymentId}`);
@@ -137,16 +144,20 @@ export const resolvePayment = onCall<{ paymentId: string; action: "apply" | "dis
       const at = nowIso();
       let grant = 0;
       if (action === "apply") {
-        if (payment.kind !== "credit_pack") throw new HttpsError("failed-precondition", "Season payments: enrol the player from the session roster, then dismiss this payment.");
-        const pack = payment.packageId ? ((await tx.get(db.doc(`creditPackages/${payment.packageId}`))).data() as CreditPackage | undefined) : undefined;
-        grant = Number.isInteger(credits) && credits! > 0 ? credits! : pack?.credits ?? 0;
-        if (grant <= 0 || grant > 100) throw new HttpsError("invalid-argument", "Enter how many credits to give (1 to 100).");
-        tx.create(db.collection("creditLedger").doc(), { userId: payment.userId, orgId: payment.orgId, amount: grant, reason: "purchase", paymentId, actorId: uid, note: note.trim(), createdAt: at });
+        if (!payment.userId) throw new HttpsError("failed-precondition", "No player on this payment. Add the money under Members, then dismiss it.");
+        grant = Number.isInteger(amountCents) && amountCents! > 0 ? amountCents! : toCents(payment.amountCad);
+        if (grant <= 0 || grant > 100000) throw new HttpsError("invalid-argument", "Enter an amount from $0.01 to $1,000.");
+        tx.create(db.collection("creditLedger").doc(), { userId: payment.userId, orgId: payment.orgId, amountCents: grant, reason: "topup", paymentId, actorId: uid, note: note.trim(), createdAt: at });
       }
-      tx.update(paymentRef, { status: action === "apply" ? "applied" : "dismissed", resolvedBy: uid, resolvedAt: at, resolutionNote: note.trim() });
+      tx.update(paymentRef, {
+        status: action === "apply" ? "applied" : "dismissed",
+        ...(action === "apply" ? { topUpCents: grant } : {}),
+        resolvedBy: uid,
+        resolvedAt: at,
+        resolutionNote: note.trim(),
+      });
       tx.create(db.collection("auditLog").doc(), { actorId: uid, orgId: payment.orgId, action: `payment_${action}`, target: `${paymentId}:${grant}`, at });
-      return { ok: true, credits: grant };
+      return { ok: true, amountCents: grant };
     });
   },
 );
-

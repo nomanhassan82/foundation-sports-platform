@@ -1,18 +1,29 @@
 import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { balanceOf, type CreditLedgerEntry, type Membership } from "@fsp/shared";
+import { balanceOf, formatCents, toCents, type CreditLedgerEntry, type Membership } from "@fsp/shared";
 import { db, functions } from "../firebase";
 import { errorMessage, fmtDate } from "../format";
 
-const adjustCredits = httpsCallable<{ orgId: string; userId: string; amount: number; note: string }, { ok: boolean }>(functions, "adjustCredits");
+const adjustWallet = httpsCallable<{ orgId: string; userId: string; amountCents: number; note: string }, { ok: boolean }>(functions, "adjustWallet");
 
-const REASONS: Record<string, string> = { purchase: "Bought pack", booking: "Booked session", refund: "Refund", admin_adjust: "Admin change" };
+const REASONS: Record<string, string> = {
+  topup: "Top-up",
+  booking: "Drop-in",
+  season: "Season",
+  refund: "Refund",
+  admin_adjust: "Admin change",
+  purchase: "Old credit pack",
+};
+
+/** "+$70", "-$14"; old credit entries (before the wallet) show their credit count. */
+const entryAmount = (e: CreditLedgerEntry) =>
+  typeof e.amountCents === "number" ? `${e.amountCents > 0 ? "+" : ""}${formatCents(e.amountCents)}` : `${e.amount ?? 0} credits (old, not counted)`;
 
 /**
  * Households that joined (one account holder each; their family books under
- * them), their credit balances and history, and manual credit adjustments,
- * e.g. after refunding unused credits in Zeffy.
+ * them), their wallet balances and history, and manual wallet adjustments,
+ * e.g. after refunding unused money in Zeffy or refunding a season.
  */
 export function Members({ orgId }: { orgId: string }) {
   const [members, setMembers] = useState<Membership[]>([]);
@@ -41,17 +52,17 @@ export function Members({ orgId }: { orgId: string }) {
 
   return (
     <section>
-      <h1>Members & credits</h1>
+      <h1>Members & wallets</h1>
       <input placeholder="Search members" value={search} onChange={(e) => setSearch(e.target.value)} />
       <table>
-        <thead><tr><th>Account holder</th><th>Role</th><th>Joined</th><th>Credits</th><th /></tr></thead>
+        <thead><tr><th>Account holder</th><th>Role</th><th>Joined</th><th>Wallet</th><th /></tr></thead>
         <tbody>
           {visible.map((m) => (
             <tr key={m.userId}>
               <td>{m.displayName}</td>
               <td>{m.role}</td>
               <td>{fmtDate(m.joinedAt)}</td>
-              <td>{balances[m.userId] ?? 0}</td>
+              <td>{formatCents(balances[m.userId] ?? 0)}</td>
               <td><button onClick={() => setSelected(m.userId)}>History & adjust</button></td>
             </tr>
           ))}
@@ -80,7 +91,7 @@ function MemberCredits({ orgId, member, balance, entries, onClose }: {
   entries: CreditLedgerEntry[];
   onClose: () => void;
 }) {
-  const [amount, setAmount] = useState(-1);
+  const [amount, setAmount] = useState(0);
   const [note, setNote] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -90,11 +101,12 @@ function MemberCredits({ orgId, member, balance, entries, onClose }: {
     setBusy(true);
     setMessage(null);
     try {
-      await adjustCredits({ orgId, userId: member.userId, amount, note });
-      setMessage("Credits updated.");
+      await adjustWallet({ orgId, userId: member.userId, amountCents: toCents(amount), note });
+      setMessage("Wallet updated.");
+      setAmount(0);
       setNote("");
     } catch (err) {
-      setMessage(errorMessage(err, "Could not update credits."));
+      setMessage(errorMessage(err, "Could not update the wallet."));
     } finally {
       setBusy(false);
     }
@@ -103,27 +115,27 @@ function MemberCredits({ orgId, member, balance, entries, onClose }: {
   return (
     <div className="panel">
       <div className="row-between">
-        <h2>{member.displayName} · {balance} credits</h2>
+        <h2>{member.displayName} · {formatCents(balance)} in wallet</h2>
         <button onClick={onClose}>Close</button>
       </div>
       <table>
-        <thead><tr><th>Date</th><th>What</th><th>Credits</th><th>Note</th></tr></thead>
+        <thead><tr><th>Date</th><th>What</th><th>Amount</th><th>Note</th></tr></thead>
         <tbody>
           {entries.map((e) => (
             <tr key={e.id}>
               <td>{fmtDate(e.createdAt)}</td>
               <td>{REASONS[e.reason] ?? e.reason}</td>
-              <td>{e.amount > 0 ? `+${e.amount}` : e.amount}</td>
+              <td>{entryAmount(e)}</td>
               <td>{e.note ?? ""}</td>
             </tr>
           ))}
-          {entries.length === 0 && <tr><td colSpan={4}>No credit history yet.</td></tr>}
+          {entries.length === 0 && <tr><td colSpan={4}>No wallet history yet.</td></tr>}
         </tbody>
       </table>
       <form className="card wide" onSubmit={submit}>
-        <strong>Adjust credits</strong>
-        <label>Change (negative removes) <input type="number" value={amount} onChange={(e) => setAmount(Number(e.target.value))} min={-100} max={100} step={1} /></label>
-        <input placeholder="Reason, e.g. refunded 3 credits in Zeffy" value={note} onChange={(e) => setNote(e.target.value)} required minLength={3} />
+        <strong>Adjust wallet</strong>
+        <label>Change in CAD (negative removes) <input type="number" value={amount} onChange={(e) => setAmount(Number(e.target.value))} min={-1000} max={1000} step="0.01" /></label>
+        <input placeholder="Reason, e.g. refunded $30 in Zeffy" value={note} onChange={(e) => setNote(e.target.value)} required minLength={3} />
         <button type="submit" disabled={busy || amount === 0}>Save</button>
         {message && <p>{message}</p>}
       </form>

@@ -1,4 +1,4 @@
-import { addDoc, collection, deleteDoc, doc, onSnapshot, query, where } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, onSnapshot, query, updateDoc, where } from "firebase/firestore";
 import { useEffect, useState, type FormEvent } from "react";
 import type { SessionSeries, SessionType } from "@fsp/shared";
 import { db } from "../firebase";
@@ -41,6 +41,7 @@ export function Series({ orgId }: { orgId: string }) {
     setMessage(null);
     if (weekdays.length === 0) return setMessage("Pick at least one day.");
     if (type === "training" && (!endsOn || price <= 0)) return setMessage("A training season needs an end date and a price.");
+    if (type === "dropin" && price <= 0) return setMessage("Enter the drop-in price per session.");
     const data: Omit<SessionSeries, "id"> = {
       orgId,
       type,
@@ -52,7 +53,7 @@ export function Series({ orgId }: { orgId: string }) {
       capacity,
       startsOn,
       ...(endsOn ? { endsOn } : {}),
-      ...(type === "training" ? { seasonPriceCad: price } : {}),
+      ...(type === "training" ? { seasonPriceCad: price } : { dropInPriceCad: price }),
     };
     await addDoc(collection(db, "sessionSeries"), data);
     setMessage("Saved. Sessions will appear on the dashboard after tonight's update.");
@@ -65,7 +66,7 @@ export function Series({ orgId }: { orgId: string }) {
       <h1>Sessions and training seasons</h1>
       <table>
         <thead>
-          <tr><th>Title</th><th>Type</th><th>Days and time</th><th>Capacity</th><th>Dates</th><th>Season price</th><th /></tr>
+          <tr><th>Title</th><th>Type</th><th>Days and time</th><th>Capacity</th><th>Dates</th><th>Price</th><th /></tr>
         </thead>
         <tbody>
           {series.map((s) => (
@@ -75,7 +76,7 @@ export function Series({ orgId }: { orgId: string }) {
               <td>{s.weekdays.map((d) => WEEKDAYS[d]).join(", ")} at {s.startTime}</td>
               <td>{s.capacity}</td>
               <td>{s.startsOn}{s.endsOn ? ` to ${s.endsOn}` : " onward"}</td>
-              <td>{s.seasonPriceCad ? `$${s.seasonPriceCad}` : "Credits"}</td>
+              <td><PriceCell series={s} /></td>
               <td><button onClick={() => deleteDoc(doc(db, "sessionSeries", s.id))}>Remove</button></td>
             </tr>
           ))}
@@ -87,8 +88,8 @@ export function Series({ orgId }: { orgId: string }) {
       <form className="card wide" onSubmit={submit}>
         <label>Type
           <select value={type} onChange={(e) => setType(e.target.value as SessionType)}>
-            <option value="dropin">Drop-in (players book with credits)</option>
-            <option value="training">Kids training season (paid once on Zeffy)</option>
+            <option value="dropin">Drop-in (paid per session from the wallet)</option>
+            <option value="training">Kids training season (paid once from the wallet)</option>
           </select>
         </label>
         <label>Sport
@@ -110,12 +111,25 @@ export function Series({ orgId }: { orgId: string }) {
         <label>Capacity <input type="number" min={1} value={capacity} onChange={(e) => setCapacity(Number(e.target.value))} /></label>
         <label>Starts on <input type="date" value={startsOn} onChange={(e) => setStartsOn(e.target.value)} required /></label>
         <label>Ends on {type === "dropin" && "(optional)"} <input type="date" value={endsOn} onChange={(e) => setEndsOn(e.target.value)} /></label>
-        {type === "training" && (
-          <label>Season price (CAD) <input type="number" min={1} value={price} onChange={(e) => setPrice(Number(e.target.value))} /></label>
-        )}
+        <label>{type === "training" ? "Season price (CAD)" : "Drop-in price per session (CAD)"} <input type="number" min={type === "training" ? 1 : 0} step="0.5" value={price} onChange={(e) => setPrice(Number(e.target.value))} /></label>
         <button type="submit">Save series</button>
         {message && <p>{message}</p>}
       </form>
     </section>
+  );
+}
+
+/** Shows and edits a series' price: per session for a drop-in, per season for training. */
+function PriceCell({ series: s }: { series: SessionSeries }) {
+  const field = s.type === "training" ? "seasonPriceCad" : "dropInPriceCad";
+  const current = s[field];
+  const [value, setValue] = useState<number | "">(current ?? "");
+  const changed = value !== "" && value !== current && value >= 0;
+  return (
+    <span className="row">
+      <input style={{ width: 80 }} type="number" min={0} step="0.5" value={value} placeholder="Not set" onChange={(e) => setValue(e.target.value === "" ? "" : Number(e.target.value))} />
+      {changed && <button onClick={() => updateDoc(doc(db, "sessionSeries", s.id), { [field]: value })}>Save</button>}
+      {current === undefined && !changed && <span className="error">Set a price</span>}
+    </span>
   );
 }

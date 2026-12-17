@@ -1,4 +1,4 @@
-// Creates the pilot organization, its first admin and the credit packs.
+// Creates the pilot organization (with $70 and $100 wallet top-ups) and its first admin.
 // Run by .github/workflows/seed.yml (or locally with application default credentials).
 import { createRequire } from "node:module";
 
@@ -47,6 +47,7 @@ await createIfMissing(`organizations/${slug}`, {
   sports: ["Badminton", "Tennis", "Basketball", "Football"],
   city: "Calgary",
   cancelWindowHours: 24,
+  topUpAmountsCad: [70, 100],
   status: "active",
   createdBy: user.uid,
   createdAt: now,
@@ -60,8 +61,6 @@ await createIfMissing(`memberships/${slug}_${user.uid}`, {
   role: "admin",
   joinedAt: now,
 });
-await createIfMissing(`creditPackages/${slug}-pack-5`, { id: `${slug}-pack-5`, orgId: slug, name: "5 sessions", credits: 5, priceCad: 70 });
-await createIfMissing(`creditPackages/${slug}-pack-10`, { id: `${slug}-pack-10`, orgId: slug, name: "10 sessions", credits: 10, priceCad: 100 });
 // The Zeffy account behind ZEFFY_API_KEY belongs to this org. Payments without a
 // valid player reference are listed for this org's admins to review.
 await createIfMissing("platformConfig/zeffy", { orgId: slug, updatedAt: now });

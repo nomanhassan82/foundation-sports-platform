@@ -64,7 +64,7 @@ export function OrganizationsScreen() {
 
   function leave(o: Organization) {
     if (!authUser) return;
-    Alert.alert("Leave organization", `Leave ${o.name}? Your credits stay and come back if you rejoin.`, [
+    Alert.alert("Leave organization", `Leave ${o.name}? Your wallet balance stays and comes back if you rejoin.`, [
       { text: "Cancel", style: "cancel" },
       { text: "Leave", style: "destructive", onPress: () => deleteDoc(doc(db, "memberships", `${o.id}_${authUser.uid}`)) },
     ]);

@@ -5,34 +5,45 @@ import type { CreditLedgerEntry, Session } from "./types";
 
 export const DEFAULT_CANCEL_WINDOW_HOURS = 24;
 
-/** Credit balance for one user in one org: the sum of their ledger entries. */
+/** Dollars to whole cents. */
+export const toCents = (cad: number): number => Math.round(cad * 100);
+
+/** Cents as "$70" or "$13.50". */
+export function formatCents(cents: number): string {
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(cents);
+  return `${sign}$${abs % 100 === 0 ? abs / 100 : (abs / 100).toFixed(2)}`;
+}
+
+/** Wallet balance in cents for one household in one org. Old credit entries (no amountCents) count as 0. */
 export function balanceOf(
-  entries: Pick<CreditLedgerEntry, "userId" | "orgId" | "amount">[],
+  entries: Pick<CreditLedgerEntry, "userId" | "orgId" | "amountCents">[],
   userId: string,
   orgId: string,
 ): number {
   return entries
     .filter((e) => e.userId === userId && e.orgId === orgId)
-    .reduce((sum, e) => sum + e.amount, 0);
+    .reduce((sum, e) => sum + (typeof e.amountCents === "number" ? e.amountCents : 0), 0);
 }
 
 export type BookingCheck =
   | { ok: true }
-  | { ok: false; reason: "session_not_open" | "session_started" | "full" | "no_credits" | "already_booked" };
+  | { ok: false; reason: "session_not_open" | "session_started" | "full" | "low_balance" | "already_booked" };
 
-/** Can a drop-in session be booked with one credit right now? */
+/** Can a drop-in session be booked from the wallet right now? Amounts in cents. */
 export function checkBooking(params: {
   session: Pick<Session, "status" | "startsAt" | "capacity" | "bookedCount">;
-  balance: number;
+  balanceCents: number;
+  priceCents: number;
   alreadyBooked: boolean;
   now: Date;
 }): BookingCheck {
-  const { session, balance, alreadyBooked, now } = params;
+  const { session, balanceCents, priceCents, alreadyBooked, now } = params;
   if (session.status !== "scheduled") return { ok: false, reason: "session_not_open" };
   if (new Date(session.startsAt).getTime() <= now.getTime()) return { ok: false, reason: "session_started" };
   if (alreadyBooked) return { ok: false, reason: "already_booked" };
   if (session.bookedCount >= session.capacity) return { ok: false, reason: "full" };
-  if (balance < 1) return { ok: false, reason: "no_credits" };
+  if (balanceCents < priceCents) return { ok: false, reason: "low_balance" };
   return { ok: true };
 }
 
@@ -45,13 +56,14 @@ export function canCancel(startsAt: string, now: Date, windowHours = DEFAULT_CAN
 /**
  * The Zeffy form carries a player reference so a payment can be matched to
  * the right player and purchase. Format: "<userId>:<orgId>:<kind>:<itemId>[:<memberId>]"
- * where kind is "pack" (itemId = creditPackage id), "season" (itemId = series id)
- * or "donation" (itemId = any label, e.g. "general").
+ * where kind is "topup" (itemId = top-up amount in cents, e.g. "7000") or
+ * "donation" (itemId = any label, e.g. "general"). "pack" and "season" are
+ * retired Zeffy items: they still parse, so such a payment goes to review.
  */
 export interface PlayerReference {
   userId: string;
   orgId: string;
-  kind: "pack" | "season" | "donation";
+  kind: "topup" | "pack" | "season" | "donation";
   itemId: string;
   memberId?: string;
 }
@@ -69,7 +81,7 @@ export function parsePlayerReference(raw: string | undefined | null): PlayerRefe
   const parts = raw.trim().split(":");
   if (parts.length < 4 || parts.length > 5) return null;
   const [userId, orgId, kind, itemId, memberId] = parts;
-  if (kind !== "pack" && kind !== "season" && kind !== "donation") return null;
+  if (kind !== "topup" && kind !== "pack" && kind !== "season" && kind !== "donation") return null;
   if (![userId, orgId, itemId].every((p) => ID.test(p))) return null;
   if (memberId !== undefined && !ID.test(memberId)) return null;
   return { userId, orgId, kind, itemId, ...(memberId ? { memberId } : {}) };
@@ -119,11 +131,13 @@ export function orgSlug(name: string): string {
 }
 
 /**
- * Does cancelling this booking give a credit back? Only bookings that used a
- * credit; season enrolments are paid in Zeffy and refunded there by the org.
+ * Cents to put back in the wallet when this booking is cancelled: what it
+ * paid. Season classes are paid once for the season, so 0; an org admin
+ * refunds a season with a wallet adjustment.
  */
-export function refundsCredit(b: { viaSeasonEnrolment?: string; creditUsed?: boolean }): boolean {
-  return !b.viaSeasonEnrolment && b.creditUsed !== false;
+export function refundCents(b: { viaSeasonEnrolment?: string; paidCents?: number }): number {
+  if (b.viaSeasonEnrolment) return 0;
+  return typeof b.paidCents === "number" && b.paidCents > 0 ? b.paidCents : 0;
 }
 
 export interface WeekSummary {

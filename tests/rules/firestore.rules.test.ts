@@ -73,6 +73,8 @@ describe("organizations", () => {
 
   it("lets an org admin edit profile fields but not create orgs directly", async () => {
     await assertSucceeds(updateDoc(doc(as("owner"), "organizations/club"), { cancelWindowHours: 12 }));
+    await assertSucceeds(updateDoc(doc(as("owner"), "organizations/club"), { topUpAmountsCad: [70, 100] }));
+    await assertFails(updateDoc(doc(as("u1"), "organizations/club"), { topUpAmountsCad: [1] }));
     await assertFails(setDoc(doc(as("u1"), "organizations/mine"), { name: "Mine", status: "active", createdBy: "u1" }));
   });
 });
@@ -88,7 +90,7 @@ describe("memberships", () => {
 
 describe("money data", () => {
   it("blocks app writes to bookings, ledger and payments", async () => {
-    await assertFails(setDoc(doc(as("u1"), "creditLedger/x"), { userId: "u1", orgId: "club", amount: 100 }));
+    await assertFails(setDoc(doc(as("u1"), "creditLedger/x"), { userId: "u1", orgId: "club", amountCents: 10000 }));
     await assertFails(setDoc(doc(as("u1"), "bookings/x"), { userId: "u1", orgId: "club", status: "confirmed" }));
     await assertFails(setDoc(doc(as("u1"), "payments/x"), { userId: "u1", orgId: "club" }));
   });

@@ -18,7 +18,7 @@ type Page = "dashboard" | "series" | "members" | "payments" | "sponsors" | "sett
 const ORG_PAGES: { key: Page; label: string }[] = [
   { key: "dashboard", label: "Dashboard" },
   { key: "series", label: "Sessions & seasons" },
-  { key: "members", label: "Members & credits" },
+  { key: "members", label: "Members & wallets" },
   { key: "payments", label: "Payments" },
   { key: "sponsors", label: "Sponsors" },
   { key: "settings", label: "Settings" },

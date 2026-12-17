@@ -1,42 +1,44 @@
 import * as Clipboard from "expo-clipboard";
 import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Linking, Pressable, ScrollView, Text, View } from "react-native";
 import {
   encodePlayerReference,
+  formatCents,
   openSeasons,
+  toCents,
   type CreditLedgerEntry,
-  type CreditPackage,
   type FamilyMember,
   type LedgerReason,
   type Membership,
   type Organization,
   type Payment,
-  type PlayerReference,
   type SeasonEnrolment,
   type SessionSeries,
 } from "@fsp/shared";
 import { useAuth } from "../auth/AuthProvider";
 import { Button, Card, colors, styles } from "../components/ui";
-import { db } from "../firebase";
+import { db, functions } from "../firebase";
+
+const enrolInSeason = httpsCallable<{ seriesId: string; memberId?: string }, { enrolmentId: string; sessions: number }>(functions, "enrolInSeason");
 
 const REASON_LABEL: Record<LedgerReason, string> = {
-  purchase: "Bought credits",
-  booking: "Booked a session",
-  refund: "Credit returned",
+  topup: "Top-up",
+  booking: "Drop-in session",
+  season: "Training season",
+  refund: "Refund to wallet",
   admin_adjust: "Adjusted by the organization",
+  purchase: "Old credit pack",
 };
 
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric" });
-const money = (cad: number) => `$${cad % 1 === 0 ? cad : cad.toFixed(2)}`;
-
-/** What the player chose to pay for; drives the payment steps card. */
-type Purchase = { label: string; item: string; priceCad: number; ref: PlayerReference };
 
 /**
- * Credits per organization, how to buy a pack or pay for a kids training
- * season on the org's Zeffy form, and the credit history. Everything listens
- * live, so credits show up here as soon as the payment is applied.
+ * One wallet per organization for the whole family, in dollars. The account
+ * holder tops it up on the org's Zeffy form; drop-ins and kids training
+ * seasons for anyone in the family are paid from it. Everything listens live,
+ * so a top-up shows here as soon as the payment is applied.
  */
 export function WalletScreen() {
   const { authUser, profile } = useAuth();
@@ -48,10 +50,10 @@ export function WalletScreen() {
   const [enrolments, setEnrolments] = useState<SeasonEnrolment[]>([]);
   const [family, setFamily] = useState<FamilyMember[]>([]);
   const [orgId, setOrgId] = useState<string | null>(null);
-  const [packs, setPacks] = useState<CreditPackage[]>([]);
   const [seasons, setSeasons] = useState<SessionSeries[]>([]);
-  const [purchase, setPurchase] = useState<Purchase | null>(null);
-  const [justAdded, setJustAdded] = useState<string | null>(null);
+  const [topUpCents, setTopUpCents] = useState<number | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
     if (!uid) return;
@@ -67,7 +69,7 @@ export function WalletScreen() {
     return () => unsubs.forEach((u) => u());
   }, [uid]);
 
-  // Organization names and Zeffy links for each org the household belongs to.
+  // Name, Zeffy link and top-up amounts of each org the household belongs to.
   const orgIds = memberships.map((m) => m.orgId).sort().join(",");
   useEffect(() => {
     const ids = orgIds ? orgIds.split(",") : [];
@@ -79,170 +81,182 @@ export function WalletScreen() {
   }, [orgIds]);
 
   useEffect(() => {
-    setPurchase(null);
+    setTopUpCents(null);
     if (!orgId) return;
-    const unsubs = [
-      onSnapshot(query(collection(db, "creditPackages"), where("orgId", "==", orgId)), (s) =>
-        setPacks(s.docs.map((d) => ({ ...(d.data() as CreditPackage), id: d.id })).sort((a, b) => a.credits - b.credits)),
-      ),
-      onSnapshot(query(collection(db, "sessionSeries"), where("orgId", "==", orgId), where("type", "==", "training")), (s) =>
-        setSeasons(s.docs.map((d) => ({ ...(d.data() as SessionSeries), id: d.id }))),
-      ),
-    ];
-    return () => unsubs.forEach((u) => u());
+    return onSnapshot(query(collection(db, "sessionSeries"), where("orgId", "==", orgId), where("type", "==", "training")), (s) =>
+      setSeasons(s.docs.map((d) => ({ ...(d.data() as SessionSeries), id: d.id }))),
+    );
   }, [orgId]);
 
   const balances = useMemo(() => {
     const b: Record<string, number> = {};
-    for (const e of ledger ?? []) b[e.orgId] = (b[e.orgId] ?? 0) + e.amount;
+    for (const e of ledger ?? []) if (typeof e.amountCents === "number") b[e.orgId] = (b[e.orgId] ?? 0) + e.amountCents;
     return b;
   }, [ledger]);
 
-  // Tell the player when a purchase lands while the Wallet is open.
-  const seenPurchases = useRef<Set<string> | null>(null);
+  // Tell the player when a top-up lands while the Wallet is open.
+  const seenTopUps = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!ledger) return;
-    const ids = ledger.filter((e) => e.reason === "purchase").map((e) => e.id);
-    if (seenPurchases.current) {
-      const fresh = ledger.filter((e) => e.reason === "purchase" && !seenPurchases.current!.has(e.id));
-      const total = fresh.reduce((n, e) => n + e.amount, 0);
-      if (total > 0) {
-        setJustAdded(`${total} credits added. Thanks for your payment!`);
-        setPurchase(null);
+    const topUps = ledger.filter((e) => e.reason === "topup");
+    if (seenTopUps.current) {
+      const fresh = topUps.filter((e) => !seenTopUps.current!.has(e.id)).reduce((n, e) => n + (e.amountCents ?? 0), 0);
+      if (fresh > 0) {
+        setNotice(`${formatCents(fresh)} added to your wallet. Thanks for your payment!`);
+        setTopUpCents(null);
       }
     }
-    seenPurchases.current = new Set(ids);
+    seenTopUps.current = new Set(topUps.map((e) => e.id));
   }, [ledger]);
 
-  // Same for a season payment that enrols someone.
-  const seenEnrolments = useRef<number | null>(null);
-  useEffect(() => {
-    if (seenEnrolments.current !== null && enrolments.length > seenEnrolments.current) {
-      setJustAdded("Season payment received. You're enrolled in every upcoming class.");
-      setPurchase(null);
-    }
-    seenEnrolments.current = enrolments.length;
-  }, [enrolments.length]);
-
   if (!uid || !profile) return null;
-  const org = orgId ? orgs[orgId] : undefined;
-  const history = (ledger ?? []).filter((e) => e.orgId === orgId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const inReview = payments.filter((p) => p.orgId === orgId && p.status === "needs_review");
-  const people = [{ id: undefined as string | undefined, name: `${profile.firstName} (you)` }, ...family.map((m) => ({ id: m.id as string | undefined, name: m.firstName }))];
-  const enrolledIn = (seriesId: string, memberId?: string) => enrolments.some((e) => e.seriesId === seriesId && (e.memberId ?? undefined) === memberId);
 
   if (memberships.length === 0) {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
         <Text style={styles.title}>Wallet</Text>
-        <Text style={styles.subtitle}>Join an organization on the Organizations tab, then buy credits here.</Text>
+        <Text style={styles.subtitle}>Join an organization on the Organizations tab, then top up your wallet here.</Text>
       </ScrollView>
     );
+  }
+
+  const org = orgId ? orgs[orgId] : undefined;
+  const balance = orgId ? balances[orgId] ?? 0 : 0;
+  const history = (ledger ?? []).filter((e) => e.orgId === orgId && typeof e.amountCents === "number").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const inReview = payments.filter((p) => p.orgId === orgId && p.status === "needs_review");
+  const topUps = org?.topUpAmountsCad ?? [];
+  const people = [{ id: undefined as string | undefined, name: `${profile.firstName} (you)` }, ...family.map((m) => ({ id: m.id as string | undefined, name: m.firstName }))];
+  const enrolledIn = (seriesId: string, memberId?: string) => enrolments.some((e) => e.seriesId === seriesId && (e.memberId ?? undefined) === memberId);
+  const seasonsOpen = openSeasons(seasons, new Date());
+
+  function paySeason(s: SessionSeries, person: { id?: string; name: string }) {
+    const price = toCents(s.seasonPriceCad!);
+    const who = person.id ? person.name : "you";
+    Alert.alert("Pay from wallet", `Enrol ${who} in ${s.title} for ${formatCents(price)}? It's taken from your wallet now.`, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Pay",
+        onPress: async () => {
+          setBusy(`${s.id}_${person.id ?? "me"}`);
+          try {
+            const res = await enrolInSeason({ seriesId: s.id, ...(person.id ? { memberId: person.id } : {}) });
+            setNotice(`Enrolled ${who} in ${s.title}: ${res.data.sessions} upcoming classes booked.`);
+          } catch (err) {
+            Alert.alert("Could not enrol", err instanceof Error ? err.message : "Please try again.");
+          } finally {
+            setBusy(null);
+          }
+        },
+      },
+    ]);
   }
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
       <Text style={styles.title}>Wallet</Text>
 
-      {justAdded && (
-        <Pressable onPress={() => setJustAdded(null)} style={[styles.card, { backgroundColor: "#e8f5ec", borderColor: "#b7e1c4" }]}>
-          <Text style={{ color: "#1a6b37", fontWeight: "600" }}>{justAdded}</Text>
+      {notice && (
+        <Pressable onPress={() => setNotice(null)} style={[styles.card, { backgroundColor: "#e8f5ec", borderColor: "#b7e1c4" }]}>
+          <Text style={{ color: "#1a6b37", fontWeight: "600" }}>{notice}</Text>
         </Pressable>
       )}
 
-      {/* Credits per organization; tap one to see its packs and history. */}
+      {/* Balance per organization; tap one to top up or see its history. */}
       {memberships.map((m) => (
         <Pressable key={m.orgId} onPress={() => setOrgId(m.orgId)}>
           <View style={[styles.card, styles.row, m.orgId === orgId && { borderColor: colors.primary, borderWidth: 2 }]}>
             <Text style={{ fontSize: 16, fontWeight: "600", flex: 1 }}>{orgs[m.orgId]?.name ?? m.orgId}</Text>
-            <Text style={{ fontSize: 22, fontWeight: "700" }}>{ledger ? balances[m.orgId] ?? 0 : "…"}</Text>
-            <Text style={styles.subtitle}>credits</Text>
+            <Text style={{ fontSize: 22, fontWeight: "700" }}>{ledger ? formatCents(balances[m.orgId] ?? 0) : "…"}</Text>
           </View>
         </Pressable>
       ))}
-      <Text style={styles.subtitle}>Credits never expire and work only at the organization that sold them. Anyone in your family can use them.</Text>
+      <Text style={styles.subtitle}>One wallet for your whole family. It pays for drop-ins and training seasons for anyone in your family, never expires, and works only at the organization you paid.</Text>
 
       {inReview.map((p) => (
         <Card key={p.id}>
-          <Text style={{ fontWeight: "600" }}>Payment of {money(p.amountCad)} is being checked</Text>
-          <Text style={styles.subtitle}>We couldn't match it automatically. {org?.name ?? "The organization"} will review it and add it to your account.</Text>
+          <Text style={{ fontWeight: "600" }}>Payment of {formatCents(toCents(p.amountCad))} is being checked</Text>
+          <Text style={styles.subtitle}>We couldn't match it automatically. {org?.name ?? "The organization"} will review it and add it to your wallet.</Text>
         </Card>
       ))}
 
-      <Text style={styles.h2}>Buy credits</Text>
-      {!org?.zeffyFormUrl ? (
-        <Text style={styles.subtitle}>{org?.name ?? "This organization"} hasn't set up online payments yet.</Text>
+      <Text style={styles.h2}>Top up</Text>
+      {!org?.zeffyFormUrl || topUps.length === 0 ? (
+        <Text style={styles.subtitle}>{org?.name ?? "This organization"} hasn't set up online top-ups yet.</Text>
       ) : (
-        packs.map((p) => {
-          const ref: PlayerReference = { userId: uid, orgId: orgId!, kind: "pack", itemId: p.id };
-          const on = purchase?.ref.kind === "pack" && purchase.ref.itemId === p.id;
-          return (
-            <Pressable key={p.id} onPress={() => setPurchase(on ? null : { label: p.name, item: p.name, priceCad: p.priceCad, ref })}>
-              <View style={[styles.card, styles.row, on && { borderColor: colors.primary, borderWidth: 2 }]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 16, fontWeight: "600" }}>{p.name}</Text>
-                  <Text style={styles.subtitle}>{p.credits} credits · {money(p.priceCad / p.credits)} each</Text>
-                </View>
-                <Text style={{ fontSize: 18, fontWeight: "700" }}>{money(p.priceCad)}</Text>
-              </View>
-            </Pressable>
-          );
-        })
+        <>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {topUps.map((cad) => {
+              const cents = toCents(cad);
+              const on = topUpCents === cents;
+              return (
+                <Pressable key={cad} onPress={() => setTopUpCents(on ? null : cents)} style={[styles.chip, { paddingHorizontal: 18, paddingVertical: 10 }, on && styles.chipOn]}>
+                  <Text style={{ fontSize: 17, fontWeight: "600", color: on ? "#fff" : colors.text }}>{formatCents(cents)}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {topUpCents !== null && (
+            <PaySteps
+              key={topUpCents}
+              cents={topUpCents}
+              reference={encodePlayerReference({ userId: uid, orgId: orgId!, kind: "topup", itemId: String(topUpCents) })}
+              formUrl={org.zeffyFormUrl}
+            />
+          )}
+        </>
       )}
-      {purchase?.ref.kind === "pack" && org?.zeffyFormUrl && <PaySteps key={encodePlayerReference(purchase.ref)} purchase={purchase} formUrl={org.zeffyFormUrl} />}
 
-      {org?.zeffyFormUrl && openSeasons(seasons, new Date()).length > 0 && (
+      {seasonsOpen.length > 0 && (
         <>
           <Text style={styles.h2}>Training seasons</Text>
-          <Text style={styles.subtitle}>One payment covers every class of the season.</Text>
-          {openSeasons(seasons, new Date()).map((s) => (
-            <Card key={s.id}>
-              <View style={styles.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 16, fontWeight: "600" }}>{s.title}</Text>
-                  <Text style={styles.subtitle}>{s.sport} · {shortDate(s.startsOn)} to {shortDate(s.endsOn!)}</Text>
+          <Text style={styles.subtitle}>Paid once from your wallet. It books every upcoming class of the season.</Text>
+          {seasonsOpen.map((s) => {
+            const price = toCents(s.seasonPriceCad!);
+            return (
+              <Card key={s.id}>
+                <View style={styles.row}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 16, fontWeight: "600" }}>{s.title}</Text>
+                    <Text style={styles.subtitle}>{s.sport} · {shortDate(s.startsOn)} to {shortDate(s.endsOn!)}</Text>
+                  </View>
+                  <Text style={{ fontSize: 18, fontWeight: "700" }}>{formatCents(price)}</Text>
                 </View>
-                <Text style={{ fontSize: 18, fontWeight: "700" }}>{money(s.seasonPriceCad!)}</Text>
-              </View>
-              <Text style={styles.label}>Who is enrolling?</Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {people.map((person) => {
-                  const enrolled = enrolledIn(s.id, person.id);
-                  const on = purchase?.ref.kind === "season" && purchase.ref.itemId === s.id && purchase.ref.memberId === person.id;
-                  return (
-                    <Pressable
-                      key={person.id ?? "me"}
-                      disabled={enrolled}
-                      onPress={() =>
-                        setPurchase(on ? null : {
-                          label: `${s.title} for ${person.id ? person.name : profile.firstName}`,
-                          item: s.title,
-                          priceCad: s.seasonPriceCad!,
-                          ref: { userId: uid, orgId: orgId!, kind: "season", itemId: s.id, ...(person.id ? { memberId: person.id } : {}) },
-                        })
-                      }
-                      style={[styles.chip, on && styles.chipOn]}
-                    >
-                      <Text style={{ color: on ? "#fff" : enrolled ? colors.muted : colors.text }}>{person.name}{enrolled ? " · enrolled" : ""}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              {purchase?.ref.kind === "season" && purchase.ref.itemId === s.id && <PaySteps key={encodePlayerReference(purchase.ref)} purchase={purchase} formUrl={org.zeffyFormUrl!} />}
-            </Card>
-          ))}
+                {balance < price && <Text style={styles.subtitle}>Top up {formatCents(price - balance)} more to enrol.</Text>}
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  {people.map((person) => {
+                    const enrolled = enrolledIn(s.id, person.id);
+                    const key = `${s.id}_${person.id ?? "me"}`;
+                    return (
+                      <Pressable
+                        key={key}
+                        disabled={enrolled || balance < price || busy !== null}
+                        onPress={() => paySeason(s, person)}
+                        style={[styles.chip, (enrolled || balance < price) && { opacity: 0.6 }]}
+                      >
+                        <Text style={{ color: colors.text }}>
+                          {busy === key ? "Enrolling…" : enrolled ? `${person.name} · enrolled` : `Enrol ${person.name}`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </Card>
+            );
+          })}
         </>
       )}
 
       <Text style={styles.h2}>History</Text>
-      {history.length === 0 && <Text style={styles.subtitle}>No credits yet.</Text>}
+      {history.length === 0 && <Text style={styles.subtitle}>Nothing yet.</Text>}
       {history.map((e) => (
         <View key={e.id} style={[styles.row, { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: "#e3e5e8" }]}>
           <View style={{ flex: 1 }}>
             <Text style={{ fontSize: 15 }}>{REASON_LABEL[e.reason] ?? e.reason}</Text>
             <Text style={styles.label}>{shortDate(e.createdAt)}{e.note ? ` · ${e.note}` : ""}</Text>
           </View>
-          <Text style={{ fontSize: 16, fontWeight: "600", color: e.amount > 0 ? "#1a6b37" : colors.text }}>{e.amount > 0 ? `+${e.amount}` : e.amount}</Text>
+          <Text style={{ fontSize: 16, fontWeight: "600", color: e.amountCents > 0 ? "#1a6b37" : colors.text }}>
+            {e.amountCents > 0 ? "+" : ""}{formatCents(e.amountCents)}
+          </Text>
         </View>
       ))}
     </ScrollView>
@@ -253,8 +267,7 @@ export function WalletScreen() {
  * Zeffy can't pre-fill a form answer from a link, so the player copies their
  * reference and pastes it into the form's "Player reference" question.
  */
-function PaySteps({ purchase, formUrl }: { purchase: Purchase; formUrl: string }) {
-  const reference = encodePlayerReference(purchase.ref);
+function PaySteps({ cents, reference, formUrl }: { cents: number; reference: string; formUrl: string }) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -273,8 +286,8 @@ function PaySteps({ purchase, formUrl }: { purchase: Purchase; formUrl: string }
 
   return (
     <View style={[styles.card, { backgroundColor: "#f0f5ff", borderColor: "#c9dafc", gap: 10 }]}>
-      <Text style={{ fontWeight: "600" }}>Pay {money(purchase.priceCad)} for {purchase.label}</Text>
-      <Text style={styles.subtitle}>1. Copy your player reference. It tells us who paid and for what.</Text>
+      <Text style={{ fontWeight: "600" }}>Top up {formatCents(cents)}</Text>
+      <Text style={styles.subtitle}>1. Copy your player reference. It tells us whose wallet to top up.</Text>
       <View style={[styles.row, { backgroundColor: "#fff", borderRadius: 8, borderWidth: 1, borderColor: colors.border, padding: 10 }]}>
         <Text selectable style={{ flex: 1, fontFamily: "monospace", fontSize: 13 }}>{reference}</Text>
         <Pressable onPress={copy} accessibilityRole="button">
@@ -282,9 +295,9 @@ function PaySteps({ purchase, formUrl }: { purchase: Purchase; formUrl: string }
         </Pressable>
       </View>
       <Text style={styles.subtitle}>
-        2. On Zeffy, choose "{purchase.item}" ({money(purchase.priceCad)}) and paste the reference into the Player reference question. You can set the optional tip to $0.
+        2. On Zeffy, choose the {formatCents(cents)} top-up and paste the reference into the Player reference question. You can set the optional tip to $0.
       </Text>
-      <Text style={styles.subtitle}>3. Come back here. It usually shows up within a minute, and always within 15 minutes.</Text>
+      <Text style={styles.subtitle}>3. Come back here. The money usually shows up within a minute, and always within 15 minutes.</Text>
       <Button title="Copy reference and open Zeffy" onPress={copyAndOpen} />
     </View>
   );
