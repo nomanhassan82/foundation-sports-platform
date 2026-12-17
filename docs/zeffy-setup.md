@@ -53,6 +53,9 @@ access to the two secrets.
 1. Zeffy > **Settings > Integrations > Webhook**. URL:
    `https://northamerica-northeast1-YOUR_PROJECT_ID.cloudfunctions.net/zeffyWebhook`
 2. Turn on the payment events (`payment.completed` and `payment.updated` at least).
+   Also turn on the **Send notifications** switch in the same dialog. While it is
+   off, Zeffy sends nothing, whatever events are ticked, and payments made then
+   are never re-sent (the 2-minute sync still picks them up).
 3. Copy the **signing secret** (starts with `whsec_`).
 4. Back in Secret Manager, open `ZEFFY_WEBHOOK_SECRET` > **New version**, paste
    it, and tick **Disable all past versions**.
