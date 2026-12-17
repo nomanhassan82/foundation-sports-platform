@@ -1,0 +1,41 @@
+name: Seed pilot organization
+
+# Run once by hand from the Actions tab after the first deploy. Creates the
+# organization, its first admin account and the 5 and 10 credit packs.
+# Safe to re-run: existing records are left as they are.
+
+on:
+  workflow_dispatch:
+    inputs:
+      org_name:
+        description: Organization name
+        required: true
+      admin_email:
+        description: Email of the first org admin
+        required: true
+      also_platform_admin:
+        description: Also make this account a platform admin
+        type: boolean
+        default: true
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter functions
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - name: Seed
+        run: node scripts/seed-pilot.mjs
+        env:
+          GCLOUD_PROJECT: ${{ vars.FIREBASE_PROJECT_ID }}
+          ORG_NAME: ${{ inputs.org_name }}
+          ADMIN_EMAIL: ${{ inputs.admin_email }}
+          PLATFORM_ADMIN: ${{ inputs.also_platform_admin }}

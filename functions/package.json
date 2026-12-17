@@ -1,0 +1,25 @@
+{
+  "name": "functions",
+  "private": true,
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=lib/index.js --packages=external --alias:@fsp/shared=../packages/shared/src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "serve": "pnpm build && firebase emulators:start --only functions,firestore,auth",
+    "deploy": "pnpm build && firebase deploy --only functions"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2",
+    "@types/node": "^22.20.7"
+  }
+}
