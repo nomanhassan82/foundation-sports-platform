@@ -112,41 +112,65 @@ function checkoutScript(reference: string, cents: number): string {
     while ((m = re.exec(t))) seen[Math.round(parseFloat(m[1].replace(/,/g, "")) * 100)] = 1;
     return Object.keys(seen).map(Number);
   };
-  // Widen to the item's whole card (title, stepper and Add to cart): the
-  // largest ancestor that still names only this one amount.
-  var cardOf = function (el) {
-    var card = el;
-    while (card.parentElement && card.parentElement !== document.body && amountsIn(card.parentElement.textContent || "").length === 1) card = card.parentElement;
+  var isAdd = function (b) { return /add to cart/i.test(b.textContent || ""); };
+  var addButtons = function () { return [].slice.call(document.querySelectorAll("button, [role=button]")).filter(isAdd); };
+  var addsIn = function (el) { return [].slice.call(el.querySelectorAll("button, [role=button]")).filter(isAdd).length; };
+  // An item's card is the largest box around its "Add to cart" button that
+  // holds no other item's "Add to cart" button. This doesn't depend on how
+  // Zeffy lays out the title, price and description inside the card.
+  var cardOf = function (add) {
+    var card = add;
+    while (card.parentElement && card.parentElement !== document.body && addsIn(card.parentElement) === 1) card = card.parentElement;
     return card;
   };
-  var preselected = false;
-  var preselect = function (card) {
-    if (preselected) return;
-    var buttons = [].slice.call(card.querySelectorAll("button, [role=button]"));
-    var add = buttons.filter(function (b) { return /add to cart/i.test(b.textContent || ""); })[0];
-    var steppers = buttons.filter(function (b) { return b !== add && (b.textContent || "").trim().length <= 1; });
-    var plus = steppers.filter(function (b) { return /\\+|increase|increment|plus|add/i.test((b.textContent || "") + " " + (b.getAttribute("aria-label") || "")); })[0] || steppers[1];
-    if (!plus || !add) return;
-    preselected = true;
-    plus.click();
-    setTimeout(function () {
-      add.click();
-      // One top-up per payment: stop the quantity from going above 1.
-      plus.style.pointerEvents = "none";
-      plus.style.opacity = "0.3";
-      plus.setAttribute("disabled", "true");
-    }, 400);
-  };
-  var hideOtherAmounts = function () {
-    var all = document.querySelectorAll("body *");
+  // The item's amount comes from its title: the biggest visible piece of text
+  // in the card that names one top-up. Screen-reader-only or hidden text that
+  // names another amount can't win, because it is tiny or has no size.
+  var amountOf = function (card) {
+    var best = null, bestH = 0;
+    var all = card.querySelectorAll("*");
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
       if (el.children.length > 2) continue;
-      var found = amountsIn(el.textContent || "");
-      if (found.length !== 1) continue;
-      var card = cardOf(el);
-      if (found[0] === CENTS) preselect(card);
-      else if (card.style.display !== "none") card.style.display = "none";
+      var a = amountsIn(el.textContent || "");
+      if (a.length !== 1) continue;
+      var h = el.getBoundingClientRect().height;
+      if (h > bestH) { bestH = h; best = a[0]; }
+    }
+    return bestH >= 8 ? best : null;
+  };
+  var plusClicked = false, added = false;
+  var preselect = function (card, add) {
+    if (added) return;
+    var steppers = [].slice.call(card.querySelectorAll("button, [role=button]")).filter(function (b) { return b !== add && (b.textContent || "").trim().length <= 1; });
+    var plus = steppers.filter(function (b) { return /\\+|increase|increment|plus/i.test((b.textContent || "") + " " + (b.getAttribute("aria-label") || "")); })[0] || steppers[steppers.length - 1];
+    var addOff = add.disabled || add.getAttribute("aria-disabled") === "true";
+    if (addOff) {
+      // Quantity is 0: press + once, then wait for Add to cart to turn on.
+      if (!plusClicked && plus) { plusClicked = true; plus.click(); }
+      return;
+    }
+    added = true;
+    add.click();
+    // One top-up per payment: stop the quantity from going above 1.
+    if (plus) { plus.style.pointerEvents = "none"; plus.style.opacity = "0.3"; plus.setAttribute("disabled", "true"); }
+  };
+  var hideOtherAmounts = function () {
+    var adds = addButtons();
+    for (var i = 0; i < adds.length; i++) {
+      var add = adds[i];
+      if (add.closest("[data-fsp-hidden]")) continue;
+      var card = cardOf(add);
+      var amount = amountOf(card);
+      // Title kept in a box just before the controls instead of around them.
+      for (var prev = card.previousElementSibling; amount === null && prev; prev = prev.previousElementSibling) {
+        if (addsIn(prev) > 0) break;
+        amount = amountOf(prev);
+        if (amount !== null && amount !== CENTS) { prev.style.display = "none"; prev.setAttribute("data-fsp-hidden", "1"); }
+      }
+      if (amount === null) continue;
+      if (amount === CENTS) preselect(card, add);
+      else { card.style.display = "none"; card.setAttribute("data-fsp-hidden", "1"); }
     }
   };
   var post = function (type) { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: type })); };
