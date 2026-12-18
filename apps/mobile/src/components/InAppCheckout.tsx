@@ -112,7 +112,8 @@ function checkoutScript(reference: string, cents: number): string {
     while ((m = re.exec(t))) seen[Math.round(parseFloat(m[1].replace(/,/g, "")) * 100)] = 1;
     return Object.keys(seen).map(Number);
   };
-  var isAdd = function (b) { return /add to cart/i.test(b.textContent || ""); };
+  // Shop items say "Add to cart"; Membership items say "Add" with a plus icon.
+  var isAdd = function (b) { return /add to cart|^\\s*add\\s*\\+?\\s*$/i.test(b.textContent || ""); };
   var addButtons = function () { return [].slice.call(document.querySelectorAll("button, [role=button]")).filter(isAdd); };
   var addsIn = function (el) { return [].slice.call(el.querySelectorAll("button, [role=button]")).filter(isAdd).length; };
   // An item's card is the largest box around its "Add to cart" button that
