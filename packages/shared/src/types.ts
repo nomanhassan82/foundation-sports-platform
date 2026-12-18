@@ -59,6 +59,12 @@ export interface Organization {
   zeffyFormUrl?: string;
   /** Wallet top-up amounts sold on the Zeffy form, in CAD, e.g. [70, 100]. */
   topUpAmountsCad?: number[];
+  /**
+   * Optional Zeffy link per top-up amount, keyed by the dollar amount ("70").
+   * A form with only that one item means the player can't pick another amount.
+   * Amounts without a link use zeffyFormUrl.
+   */
+  topUpFormUrls?: Record<string, string>;
   status: OrgStatus;
   /** Account that registered the org; becomes its first admin. */
   createdBy: string;

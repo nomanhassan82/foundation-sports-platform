@@ -32,6 +32,9 @@ const REASON_LABEL: Record<LedgerReason, string> = {
   purchase: "Old credit pack",
 };
 
+/** The amount's own Zeffy form when the org made one, else the org's shared form. */
+const topUpFormUrl = (org: Organization, cad: number) => org.topUpFormUrls?.[String(cad)] || org.zeffyFormUrl || undefined;
+
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric" });
 
 /**
@@ -180,12 +183,12 @@ export function WalletScreen() {
       ))}
 
       <Text style={styles.h2}>Top up</Text>
-      {!org?.zeffyFormUrl || topUps.length === 0 ? (
+      {!org || topUps.length === 0 || !topUps.some((cad) => topUpFormUrl(org, cad)) ? (
         <Text style={styles.subtitle}>{org?.name ?? "This organization"} hasn't set up online top-ups yet.</Text>
       ) : (
         <>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {topUps.map((cad) => {
+            {topUps.filter((cad) => topUpFormUrl(org, cad)).map((cad) => {
               const cents = toCents(cad);
               const on = topUpCents === cents;
               return (
@@ -200,7 +203,7 @@ export function WalletScreen() {
               key={topUpCents}
               cents={topUpCents}
               reference={encodePlayerReference({ userId: uid, orgId: orgId!, kind: "topup", itemId: String(topUpCents) })}
-              formUrl={org.zeffyFormUrl}
+              formUrl={topUpFormUrl(org, topUpCents / 100)!}
               onCancel={() => setTopUpCents(null)}
             />
           )}

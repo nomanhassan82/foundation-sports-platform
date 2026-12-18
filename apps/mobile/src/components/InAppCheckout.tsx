@@ -73,7 +73,7 @@ export function InAppCheckout({ visible, cents, reference, formUrl, onClose }: {
         {visible && (
           <WebView
             source={{ uri: formUrl }}
-            injectedJavaScript={fillReferenceScript(reference)}
+            injectedJavaScript={checkoutScript(reference, cents)}
             onMessage={onMessage}
             startInLoadingState
             renderLoading={() => <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />}
@@ -91,13 +91,37 @@ export function InAppCheckout({ visible, cents, reference, formUrl, onClose }: {
 
 /**
  * Runs inside the Zeffy page. Zeffy shows its questions step by step, so it
- * keeps watching the page and fills any empty text box labelled like
- * "Player reference". Values are set the way React expects, so Zeffy sees them.
+ * keeps watching the page and:
+ * - hides the other "Wallet top-up $Y" items on a shared form, so only the
+ *   amount picked in the app can be chosen (the server still rejects a
+ *   mismatched amount as a backup);
+ * - fills any empty text box labelled like "Player reference", set the way
+ *   React expects so Zeffy sees it.
  */
-function fillReferenceScript(reference: string): string {
+function checkoutScript(reference: string, cents: number): string {
   return `
 (function () {
   var REF = ${JSON.stringify(reference)};
+  var CENTS = ${JSON.stringify(cents)};
+  var TOPUP = /top[\\s-]*up\\D{0,6}\\$\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)/i;
+  var countTopUps = function (t) { return (t.match(new RegExp(TOPUP.source, "gi")) || []).length; };
+  var hideOtherAmounts = function () {
+    var all = document.querySelectorAll("body *");
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.children.length > 2 || el.dataset.fspSeen) continue;
+      var text = el.textContent || "";
+      if (countTopUps(text) !== 1) continue;
+      var m = TOPUP.exec(text);
+      el.dataset.fspSeen = "1";
+      if (Math.round(parseFloat(m[1].replace(/,/g, "")) * 100) === CENTS) continue;
+      // Widen to the item's whole card: the largest ancestor that still names
+      // only this one top-up, so neighbouring items are never hidden with it.
+      var card = el;
+      while (card.parentElement && card.parentElement !== document.body && countTopUps(card.parentElement.textContent || "") === 1) card = card.parentElement;
+      card.style.display = "none";
+    }
+  };
   var post = function (type) { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: type })); };
   var labelOf = function (el) {
     var parts = [el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("name")];
@@ -119,6 +143,7 @@ function fillReferenceScript(reference: string): string {
     el.dispatchEvent(new Event("blur", { bubbles: true }));
   };
   var tick = function () {
+    try { hideOtherAmounts(); } catch (e) {}
     var boxes = document.querySelectorAll('input[type="text"], input:not([type]), textarea');
     for (var i = 0; i < boxes.length; i++) {
       var el = boxes[i];

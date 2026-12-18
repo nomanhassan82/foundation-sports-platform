@@ -59,7 +59,7 @@ service cloud.firestore {
         || isOrgAdmin(orgId) || isPlatformAdmin();
       allow create, delete: if isPlatformAdmin();
       allow update: if isPlatformAdmin()
-        || (isOrgAdmin(orgId) && onlyChanges(['name', 'logoUrl', 'sports', 'city', 'cancelWindowHours', 'zeffyFormUrl', 'topUpAmountsCad']));
+        || (isOrgAdmin(orgId) && onlyChanges(['name', 'logoUrl', 'sports', 'city', 'cancelWindowHours', 'zeffyFormUrl', 'topUpAmountsCad', 'topUpFormUrls']));
     }
 
     match /memberships/{membershipId} {
