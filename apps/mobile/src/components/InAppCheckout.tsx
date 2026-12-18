@@ -56,7 +56,7 @@ export function InAppCheckout({ visible, cents, reference, formUrl, onClose }: {
           ) : (
             <>
               <Text style={styles.subtitle}>
-                Choose the {formatCents(cents)} top-up, then pay. {filled ? "Your player reference is filled in for you." : "Paste your player reference into the Player reference question."} You can set the optional tip to $0.
+                The {formatCents(cents)} top-up is added to your cart for you. Check out to pay. {filled ? "Your player reference is filled in for you." : "Paste your player reference into the Player reference question."} You can set the optional tip to $0.
               </Text>
               {!filled && (
                 <View style={[styles.row, { backgroundColor: "#fff", borderRadius: 8, borderWidth: 1, borderColor: colors.border, padding: 8 }]}>
@@ -92,7 +92,8 @@ export function InAppCheckout({ visible, cents, reference, formUrl, onClose }: {
 /**
  * Runs inside the Zeffy page. Zeffy shows its questions step by step, so it
  * keeps watching the page and:
- * - hides the other "Wallet top-up $Y" items on a shared form, so only the
+ * - hides the other "Wallet top-up $Y" items on a shared form, adds the
+ *   chosen one to the cart and stops its quantity going above 1, so only the
  *   amount picked in the app can be chosen (the server still rejects a
  *   mismatched amount as a backup);
  * - fills any empty text box labelled like "Player reference", set the way
@@ -104,22 +105,48 @@ function checkoutScript(reference: string, cents: number): string {
   var REF = ${JSON.stringify(reference)};
   var CENTS = ${JSON.stringify(cents)};
   var TOPUP = /top[\\s-]*up\\D{0,6}\\$\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)/i;
-  var countTopUps = function (t) { return (t.match(new RegExp(TOPUP.source, "gi")) || []).length; };
+  // Distinct top-up amounts (in cents) named in a piece of text. Zeffy repeats
+  // an item's name in its description, so count amounts, not mentions.
+  var amountsIn = function (t) {
+    var re = new RegExp(TOPUP.source, "gi"), m, seen = {};
+    while ((m = re.exec(t))) seen[Math.round(parseFloat(m[1].replace(/,/g, "")) * 100)] = 1;
+    return Object.keys(seen).map(Number);
+  };
+  // Widen to the item's whole card (title, stepper and Add to cart): the
+  // largest ancestor that still names only this one amount.
+  var cardOf = function (el) {
+    var card = el;
+    while (card.parentElement && card.parentElement !== document.body && amountsIn(card.parentElement.textContent || "").length === 1) card = card.parentElement;
+    return card;
+  };
+  var preselected = false;
+  var preselect = function (card) {
+    if (preselected) return;
+    var buttons = [].slice.call(card.querySelectorAll("button, [role=button]"));
+    var add = buttons.filter(function (b) { return /add to cart/i.test(b.textContent || ""); })[0];
+    var steppers = buttons.filter(function (b) { return b !== add && (b.textContent || "").trim().length <= 1; });
+    var plus = steppers.filter(function (b) { return /\\+|increase|increment|plus|add/i.test((b.textContent || "") + " " + (b.getAttribute("aria-label") || "")); })[0] || steppers[1];
+    if (!plus || !add) return;
+    preselected = true;
+    plus.click();
+    setTimeout(function () {
+      add.click();
+      // One top-up per payment: stop the quantity from going above 1.
+      plus.style.pointerEvents = "none";
+      plus.style.opacity = "0.3";
+      plus.setAttribute("disabled", "true");
+    }, 400);
+  };
   var hideOtherAmounts = function () {
     var all = document.querySelectorAll("body *");
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
-      if (el.children.length > 2 || el.dataset.fspSeen) continue;
-      var text = el.textContent || "";
-      if (countTopUps(text) !== 1) continue;
-      var m = TOPUP.exec(text);
-      el.dataset.fspSeen = "1";
-      if (Math.round(parseFloat(m[1].replace(/,/g, "")) * 100) === CENTS) continue;
-      // Widen to the item's whole card: the largest ancestor that still names
-      // only this one top-up, so neighbouring items are never hidden with it.
-      var card = el;
-      while (card.parentElement && card.parentElement !== document.body && countTopUps(card.parentElement.textContent || "") === 1) card = card.parentElement;
-      card.style.display = "none";
+      if (el.children.length > 2) continue;
+      var found = amountsIn(el.textContent || "");
+      if (found.length !== 1) continue;
+      var card = cardOf(el);
+      if (found[0] === CENTS) preselect(card);
+      else if (card.style.display !== "none") card.style.display = "none";
     }
   };
   var post = function (type) { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: type })); };
