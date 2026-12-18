@@ -1,0 +1,141 @@
+import * as Clipboard from "expo-clipboard";
+import { useState } from "react";
+import { ActivityIndicator, Modal, Pressable, SafeAreaView, Text, View } from "react-native";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import { formatCents } from "@fsp/shared";
+import { colors, styles } from "./ui";
+
+/**
+ * Zeffy has no API to take a card payment, and no link that pre-fills a form
+ * answer. So the org's Zeffy form opens inside the app (never the browser), and
+ * a small script fills the "Player reference" answer for the player. If the
+ * script can't find the question (Zeffy changed its page), the reference stays
+ * on screen with a Copy button as a fallback.
+ *
+ * The Wallet closes this sheet by itself once the top-up lands in the ledger.
+ */
+export function InAppCheckout({ visible, cents, reference, formUrl, onClose }: {
+  visible: boolean;
+  cents: number;
+  reference: string;
+  formUrl: string;
+  onClose: () => void;
+}) {
+  const [filled, setFilled] = useState(false);
+  const [finished, setFinished] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  function onMessage(e: WebViewMessageEvent) {
+    try {
+      const msg = JSON.parse(e.nativeEvent.data) as { type?: string };
+      if (msg.type === "filled") setFilled(true);
+      if (msg.type === "finished") setFinished(true);
+    } catch {
+      // Messages from the Zeffy page itself; not ours.
+    }
+  }
+
+  async function copy() {
+    await Clipboard.setStringAsync(reference);
+    setCopied(true);
+  }
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: "#fff" }}>
+        <View style={[styles.row, { padding: 14, borderBottomWidth: 1, borderBottomColor: colors.border }]}>
+          <Text style={{ fontSize: 17, fontWeight: "600" }}>Top up {formatCents(cents)}</Text>
+          <Pressable onPress={onClose} accessibilityRole="button" hitSlop={10}>
+            <Text style={{ color: colors.primary, fontWeight: "600", fontSize: 16 }}>{finished ? "Done" : "Close"}</Text>
+          </Pressable>
+        </View>
+
+        <View style={{ padding: 12, gap: 6, backgroundColor: finished ? "#e8f5ec" : "#f0f5ff" }}>
+          {finished ? (
+            <Text style={{ color: "#1a6b37" }}>Payment sent. Your wallet updates in about a minute, and this closes by itself when it does.</Text>
+          ) : (
+            <>
+              <Text style={styles.subtitle}>
+                Choose the {formatCents(cents)} top-up, then pay. {filled ? "Your player reference is filled in for you." : "Paste your player reference into the Player reference question."} You can set the optional tip to $0.
+              </Text>
+              {!filled && (
+                <View style={[styles.row, { backgroundColor: "#fff", borderRadius: 8, borderWidth: 1, borderColor: colors.border, padding: 8 }]}>
+                  <Text selectable style={{ flex: 1, fontFamily: "monospace", fontSize: 12 }}>{reference}</Text>
+                  <Pressable onPress={copy} accessibilityRole="button">
+                    <Text style={{ color: colors.primary, fontWeight: "600" }}>{copied ? "Copied" : "Copy"}</Text>
+                  </Pressable>
+                </View>
+              )}
+            </>
+          )}
+        </View>
+
+        {visible && (
+          <WebView
+            source={{ uri: formUrl }}
+            injectedJavaScript={fillReferenceScript(reference)}
+            onMessage={onMessage}
+            startInLoadingState
+            renderLoading={() => <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />}
+            // Keep card checks (3-D Secure) and any popups inside this sheet.
+            setSupportMultipleWindows={false}
+            javaScriptCanOpenWindowsAutomatically={false}
+            sharedCookiesEnabled
+            style={{ flex: 1 }}
+          />
+        )}
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+/**
+ * Runs inside the Zeffy page. Zeffy shows its questions step by step, so it
+ * keeps watching the page and fills any empty text box labelled like
+ * "Player reference". Values are set the way React expects, so Zeffy sees them.
+ */
+function fillReferenceScript(reference: string): string {
+  return `
+(function () {
+  var REF = ${JSON.stringify(reference)};
+  var post = function (type) { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: type })); };
+  var labelOf = function (el) {
+    var parts = [el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("name")];
+    if (el.id) { var l = document.querySelector('label[for="' + el.id + '"]'); if (l) parts.push(l.textContent); }
+    var by = el.getAttribute("aria-labelledby");
+    if (by) by.split(" ").forEach(function (id) { var n = document.getElementById(id); if (n) parts.push(n.textContent); });
+    var p = el.parentElement;
+    for (var i = 0; i < 4 && p; i++, p = p.parentElement) {
+      var t = (p.textContent || "").trim();
+      if (t && t.length < 200) { parts.push(t); break; }
+    }
+    return parts.filter(Boolean).join(" ");
+  };
+  var setValue = function (el) {
+    var proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, REF);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new Event("blur", { bubbles: true }));
+  };
+  var tick = function () {
+    var boxes = document.querySelectorAll('input[type="text"], input:not([type]), textarea');
+    for (var i = 0; i < boxes.length; i++) {
+      var el = boxes[i];
+      if (/player\\s*ref|reference/i.test(labelOf(el))) {
+        if (el.value !== REF && (!el.value || el.dataset.fspFilled === "1")) {
+          setValue(el);
+          el.dataset.fspFilled = "1";
+        }
+        if (el.value === REF) post("filled");
+      }
+    }
+    if (/thank you for your (payment|purchase|order)|payment (is )?(confirmed|successful)/i.test(document.body ? document.body.innerText : "")) post("finished");
+  };
+  setInterval(tick, 800);
+  new MutationObserver(tick).observe(document.documentElement, { childList: true, subtree: true });
+  tick();
+})();
+true;
+`;
+}
