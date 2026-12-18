@@ -1,8 +1,7 @@
-import * as Clipboard from "expo-clipboard";
 import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Linking, Pressable, ScrollView, Text, View } from "react-native";
+import { Alert, Pressable, ScrollView, Text, View } from "react-native";
 import {
   encodePlayerReference,
   formatCents,
@@ -18,6 +17,7 @@ import {
   type SessionSeries,
 } from "@fsp/shared";
 import { useAuth } from "../auth/AuthProvider";
+import { InAppCheckout } from "../components/InAppCheckout";
 import { Button, Card, colors, styles } from "../components/ui";
 import { db, functions } from "../firebase";
 
@@ -36,7 +36,7 @@ const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { m
 
 /**
  * One wallet per organization for the whole family, in dollars. The account
- * holder tops it up on the org's Zeffy form; drop-ins and kids training
+ * holder tops it up by card inside the app (the org's Zeffy form); drop-ins and kids training
  * seasons for anyone in the family are paid from it. Everything listens live,
  * so a top-up shows here as soon as the payment is applied.
  */
@@ -201,6 +201,7 @@ export function WalletScreen() {
               cents={topUpCents}
               reference={encodePlayerReference({ userId: uid, orgId: orgId!, kind: "topup", itemId: String(topUpCents) })}
               formUrl={org.zeffyFormUrl}
+              onCancel={() => setTopUpCents(null)}
             />
           )}
         </>
@@ -263,42 +264,20 @@ export function WalletScreen() {
   );
 }
 
-/**
- * Zeffy can't pre-fill a form answer from a link, so the player copies their
- * reference and pastes it into the form's "Player reference" question.
- */
-function PaySteps({ cents, reference, formUrl }: { cents: number; reference: string; formUrl: string }) {
-  const [copied, setCopied] = useState(false);
-
-  async function copy() {
-    await Clipboard.setStringAsync(reference);
-    setCopied(true);
-  }
-
-  async function copyAndOpen() {
-    await copy();
-    try {
-      await Linking.openURL(formUrl);
-    } catch {
-      Alert.alert("Could not open Zeffy", "Your reference is copied. Open the organization's payment page in your browser.");
-    }
-  }
-
+/** Picks an amount, then pays it on the org's Zeffy form inside the app. */
+function PaySteps({ cents, reference, formUrl, onCancel }: { cents: number; reference: string; formUrl: string; onCancel: () => void }) {
+  const [open, setOpen] = useState(false);
   return (
     <View style={[styles.card, { backgroundColor: "#f0f5ff", borderColor: "#c9dafc", gap: 10 }]}>
       <Text style={{ fontWeight: "600" }}>Top up {formatCents(cents)}</Text>
-      <Text style={styles.subtitle}>1. Copy your player reference. It tells us whose wallet to top up.</Text>
-      <View style={[styles.row, { backgroundColor: "#fff", borderRadius: 8, borderWidth: 1, borderColor: colors.border, padding: 10 }]}>
-        <Text selectable style={{ flex: 1, fontFamily: "monospace", fontSize: 13 }}>{reference}</Text>
-        <Pressable onPress={copy} accessibilityRole="button">
-          <Text style={{ color: colors.primary, fontWeight: "600" }}>{copied ? "Copied" : "Copy"}</Text>
-        </Pressable>
-      </View>
       <Text style={styles.subtitle}>
-        2. On Zeffy, choose the {formatCents(cents)} top-up and paste the reference into the Player reference question. You can set the optional tip to $0.
+        Pay by card right here. The money usually shows up in your wallet within a minute, and always within 15 minutes.
       </Text>
-      <Text style={styles.subtitle}>3. Come back here. The money usually shows up within a minute, and always within 15 minutes.</Text>
-      <Button title="Copy reference and open Zeffy" onPress={copyAndOpen} />
+      <Button title={`Pay ${formatCents(cents)}`} onPress={() => setOpen(true)} />
+      <InAppCheckout visible={open} cents={cents} reference={reference} formUrl={formUrl} onClose={() => setOpen(false)} />
+      <Pressable onPress={onCancel} accessibilityRole="button" style={{ alignItems: "center" }}>
+        <Text style={{ color: colors.muted }}>Cancel</Text>
+      </Pressable>
     </View>
   );
 }
